@@ -3,7 +3,6 @@ name: Build Cosmos Music Player IPA
 on:
   workflow_dispatch:
     # Manual trigger button in the Actions UI
-  # Note: push trigger has been removed per requirements
 
 jobs:
   build-ipa:
@@ -12,54 +11,44 @@ jobs:
     defaults:
       run:
         shell: /bin/zsh
-    
+
     steps:
       # Checkout the repository
       - name: Checkout code
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      
-      # Install Xcode 15 on macOS-15
-      - name: Setup Xcode
-        uses: maximilian0/xcode-action@v2
-        with:
-          xcode-version: "15.0"
-      
-      # Swift dependencies (GRDB, etc.)
-      - name: Install Swift dependencies
-        run: swift package resolve
-      
-      # Build the Release IPA without signing
+
+      # Build the Release IPA without signing using standard xcodebuild
       - name: Build Release IPA
         run: |
           xcodebuild \
-            -workspace "Cosmos Music Player.xcworkspace" \
+            -project "Cosmos Music Player.xcodeproj" \
             -scheme "Cosmos Music Player" \
             -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            SKIP_INSTALL=YES \
-            BUILD_LIBRARIES_FOR_DISTRIBUTION=YES \
-            -derivedDataPath "./build/DerivedData"
-      
-      # Package the app into Payload directory with custom versioning
+            CODE_SIGN_IDENTITY=""
+
+      # Package the app into Payload directory and create IPA
       - name: Package IPA
         run: |
           mkdir -p Payload
           # Find the built app
-          APP_PATH=$(find build/DerivedData -name "Cosmos Music Player.app" -type d | head -1)
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -name "Cosmos Music Player.app" -type d | head -1)
           if [ -z "$APP_PATH" ]; then
             echo "❌ Could not find built app"
             exit 1
           fi
           cp -R "$APP_PATH" Payload/CosmosDSP-v1.${{ github.run_number }}.app
-          
+
           # Create the IPA using xcrun
           xcrun -logos PackageApplicationPayload -o "CosmosDSP-v1.${{ github.run_number }}.ipa" Payload/CosmosDSP-v1.${{ github.run_number }}.app
-          
+
           echo "✅ IPA built: CosmosDSP-v1.${{ github.run_number }}.ipa"
-      
+
       # Upload IPA as artifact
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
