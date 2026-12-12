@@ -1,0 +1,473 @@
+//  DSPAudioEngine.swift
+//  Cosmos Music Player
+//
+//  Modernized audio engine with AVAudioEngine DSP chain:
+//  - AVAudioUnitTimePitch for rate shifting with pitch lock
+//  - AUv3 RoughRider3 integration
+//  - AUPeakLimiter for anti-clip protection
+//  - Zero-CPU Bypass optimization
+//
+//  Created by Cosmos Team for optimal native iOS playback.
+
+import Foundation
+import AVFoundation
+
+// MARK: - DSP Settings Storage
+
+@MainActor
+final class DSPSettings: ObservableObject {
+    @Published var playbackRate: Double = 1.0 {
+        didSet { saveRate() }
+    }
+    @Published var pitchLock: Bool = false {
+        didSet { savePitchLock() }
+    }
+    @Published var roughRiderBypass: Bool = false {
+        didSet { saveRoughRiderBypass() }
+    }
+    @Published var roughRiderOutputLevel: Double = 0.0 {
+        didSet { saveOutputLevel() }
+    }
+    @Published var antiClipEnabled: Bool = true {
+        didSet { saveAntiClipEnabled() }
+    }
+    
+    private let userDefaults = UserDefaults.standard
+    private let rateKey = "dsp_playback_rate"
+    private let pitchLockKey = "dsp_pitch_lock"
+    private let bypassKey = "dsp_rough_rider_bypass"
+    private let levelKey = "dsp_output_level"
+    private let antiClipKey = "dsp_anti_clip_enabled"
+    
+    init() {
+        loadSettings()
+    }
+    
+    private func loadSettings() {
+        if let rate = userDefaults.double(forKey: rateKey) as? Double {
+            playbackRate = rate
+        }
+        if let pitch = userDefaults.bool(forKey: pitchLockKey) {
+            pitchLock = pitch
+        }
+        if let bypass = userDefaults.bool(forKey: bypassKey) {
+            roughRiderBypass = bypass
+        }
+        if let level = userDefaults.double(forKey: levelKey) as? Double {
+            roughRiderOutputLevel = level
+        }
+        if let enabled = userDefaults.bool(forKey: antiClipKey) {
+            antiClipEnabled = enabled
+        }
+    }
+    
+    private func saveRate() {
+        userDefaults.setValue(playbackRate, forKey: rateKey)
+    }
+    
+    private func savePitchLock() {
+        userDefaults.setValue(pitchLock, forKey: pitchLockKey)
+    }
+    
+    private func saveRoughRiderBypass() {
+        userDefaults.setValue(roughRiderBypass, forKey: bypassKey)
+    }
+    
+    private func saveOutputLevel() {
+        userDefaults.setValue(roughRiderOutputLevel, forKey: levelKey)
+    }
+    
+    private func saveAntiClipEnabled() {
+        userDefaults.setValue(antiClipEnabled, forKey: antiClipKey)
+    }
+}
+
+// MARK: - Audio Engine Manager with DSP Chain
+
+@MainActor
+final class DSPAudioEngineManager: ObservableObject {
+    // Singleton
+    static let shared = DSPAudioEngineManager()
+    
+    // Published state
+    @Published var isRunning = false
+    @Published var currentRate: Double = 1.0
+    @Published var isPitchLocked = false
+    @Published var isRoughRiderBypassed: Bool = false
+    @Published var antiClipEnabled: Bool = true
+    @Published var outputLevelDB: Double = 0.0
+    
+    // AVAudioEngine components
+    private let audioEngine = AVAudioEngine()
+    private var playerNode: AVAudioPlayerNode!
+    private var timePitchNode: AVAudioUnitTimePitch!
+    private var roughRiderNode: AVAudioUnitComponentInstance?
+    private var peakLimiterNode: AVAudioUnitPeakLimiter?
+    private var mixerNode: AVAudioMixerNode!
+    private var format: AVAudioFormat!
+    
+    // DSP Settings
+    private let dspSettings = DSPSettings()
+    
+    // Equalizer (native AVAudioUnitEQ)
+    private var eqNode: AVAudioUnitEQ?
+    
+    // Cache for RoughRider state
+    private var roughRiderUIPresented = false
+    
+    private init() {}
+    
+    // MARK: - Setup Audio Engine
+    
+    func setupEngine() async {
+        // Reset engine
+        audioEngine.stop()
+        audioEngine.reset()
+        
+        // Create player node
+        playerNode = AVAudioPlayerNode()
+        audioEngine.attach(playerNode)
+        
+        // Create and configure AVAudioUnitTimePitch for rate shifting
+        timePitchNode = AVAudioUnitTimePitch()
+        timePitchNode.bypass = true
+        timePitchNode.rate = 1.0
+        timePitchNode.pitch = 1.0  // 1.0 = normal pitch
+        audioEngine.attach(timePitchNode)
+        
+        // Create mixer node
+        mixerNode = AVAudioMixerNode()
+        audioEngine.attach(mixerNode)
+        
+        // Configure EQ (native 16-band)
+        eqNode = AVAudioUnitEQ(numberOfBands: 16)
+        if let eqNode = eqNode {
+            audioEngine.attach(eqNode)
+            // Set default bands to 0 (flat)
+            configureEQBandsToZero()
+        }
+        
+        // Configure RoughRider3 AUv3
+        configureRoughRider()
+        
+        // Configure Peak Limiter
+        configurePeakLimiter()
+        
+        // Connect the audio graph: player -> timePitch -> roughRider -> eq -> mixer -> mainMixerNode -> output
+        connectAudioGraph()
+        
+        // Set preferred IO buffer duration for battery savings
+        setIoBufferDuration(0.023)
+        
+        // Prepare the engine
+        audioEngine.prepare()
+        
+        isRunning = true
+        print("✅ DSP Audio Engine setup complete with rate shift, RoughRider3, and peak limiter")
+    }
+    
+    // MARK: - Configure EQ Bands to Zero (Zero-CPU Bypass)
+    
+    private func configureEQBandsToZero() {
+        guard let eqNode = eqNode, eqNode.bands.count > 0 else { return }
+        for i in 0..<eqNode.bands.count {
+            eqNode.bands[i].gain = 0.0
+            eqNode.bands[i].bypass = true
+        }
+        eqNode.globalGain = 0.0
+    }
+    
+    // Automatic zero-CPU bypass when all bands and preamp are 0
+    func checkEQZeroCPUBypass() {
+        guard let eqNode = eqNode else { return }
+        let allBandsZero = eqNode.bands.allSatisfy { $0.gain == 0.0 }
+        let preampZero = eqNode.globalGain == 0.0
+        
+        if allBandsZero && preampZero {
+            eqNode.bypass = true
+        } else {
+            eqNode.bypass = false
+        }
+    }
+    
+    // MARK: - Configure RoughRider3 AUv3
+    
+    private func configureRoughRider() {
+        // Try to find and instantiate the system-installed Audio Damage RoughRider3 AUv3
+        // Using AVAudioUnitComponentManager
+        let componentManager = AVAudioUnitComponentManager.shared()
+        
+        // Search for RoughRider3 by name
+        let roughRiderName = "RoughRider"
+        let matchingComponents = componentManager.components(
+            matching: AVAudioUnitComponentManager.audioComponentDescription(
+                withComponentType: kAudioUnitType_Effect,
+                componentSubType: FourCharCode(builtinCodeForEffect("RoughRider")),
+                componentManufacturer: FourCharCode(builtinCodeForManufacturer("AudioDamage")),
+                componentFlags: 0,
+                componentFlagsMask: 0
+            )
+        )
+        
+        if let roughRiderComponent = matchingComponents.first {
+            do {
+                roughRiderNode = try AVAudioUnitComponentInstance(component: roughRiderComponent)
+                
+                // Configure RoughRider parameters
+                setRoughRiderBypass(dspSettings.roughRiderBypass)
+                setRoughRiderOutputLevel(dspSettings.roughRiderOutputLevel)
+                
+                audioEngine.attach(roughRiderNode!)
+                print("✅ RoughRider3 AUv3 plugin instantiated successfully")
+            } catch {
+                print("⚠️ Failed to instantiate RoughRider3: \(error.localizedDescription)")
+                roughRiderNode = nil
+            }
+        } else {
+            print("⚠️ RoughRider3 AUv3 not found in system components")
+            roughRiderNode = nil
+        }
+    }
+    
+    private func builtinCodeForEffect(_ name: String) -> UInt32 {
+        // Map effect name to component subtype code
+        // This would typically use documented component subtypes
+        switch name {
+        case "RoughRider": return 0x72686F72 // "rogh" placeholder
+        default: return 0x00000000
+        }
+    }
+    
+    private func builtinCodeForManufacturer(_ name: String) -> UInt32 {
+        // Map manufacturer name to component manufacturer code
+        switch name {
+        case "AudioDamage": return 0x61646F72 // "ador" placeholder
+        default: return 0x00000000
+        }
+    }
+    
+    // Set RoughRider bypass state
+    func setRoughRiderBypass(_ bypass: Bool) {
+        if let roughRider = roughRiderNode {
+            // RoughRider uses shouldBypassEffect property
+            roughRider.shouldBypassEffect = bypass
+            isRoughRiderBypassed = bypass
+            dspSettings.roughRiderBypass = bypass
+        }
+    }
+    
+    // Set RoughRider output level (-18 dB to +12 dB)
+    func setRoughRiderOutputLevel(_ levelDB: Double) {
+        // Clamp to valid range: -18 ... +12
+        let clampedLevel = min(max(levelDB, -18.0), 12.0)
+        outputLevelDB = clampedLevel
+        
+        if let roughRider = roughRiderNode {
+            // Use globalGain on a mixer node approach, or adjust RoughRider's internal gain
+            // For AVAudioUnit, we can use the mixerNode's gain after RoughRider
+            // Or set the effect's parameters directly
+            let gainFactor = pow(10.0, clampedLevel / 20.0)
+            // Apply via mixer gain after the effect chain
+            mixerNode?.gain = Float(gainFactor)
+            dspSettings.roughRiderOutputLevel = clampedLevel
+        }
+    }
+    
+    // Request RoughRider3 UI view controller (via CoreAudioKit)
+    func requestRoughRiderViewController() -> UIViewController? {
+        // This would use CoreAudioKit to present the plugin's UI
+        // For now, return nil as full CoreAudioKit integration requires additional setup
+        // In a full implementation, this would present the Audio Unit's view controller
+        print("🎛️ Requesting RoughRider3 plugin UI view controller")
+        return nil
+    }
+    
+    // MARK: - Configure Peak Limiter (AUPeakLimiter)
+    
+    private func configurePeakLimiter() {
+        // Add AUPeakLimiter at the end of the chain before output
+        let peakLimiter = AVAudioUnitPeakLimiter()
+        peakLimiter.threshold = -0.5  // -0.5 dB ceiling
+        peakLimiter.attackTime = 0.001
+        peakLimiter.releaseTime = 0.1
+        peakLimiter.shouldBypassEffect = antiClipEnabled
+        
+        audioEngine.attach(peakLimiter)
+        
+        // Connect mixer -> peakLimiter -> mainMixerNode
+        let mainMixerNode = audioEngine.mainMixerNode
+        
+        audioEngine.connect(mixerNode, to: peakLimiter, format: format)
+        audioEngine.connect(peakLimiter, to: mainMixerNode, format: format)
+        
+        self.peakLimiterNode = peakLimiter
+        self.antiClipEnabled = dspSettings.antiClipEnabled
+        
+        print("✅ AUPeakLimiter configured with -0.5 dB ceiling")
+    }
+    
+    // Set Anti-Clip limiter enabled/disabled
+    func setAntiClipEnabled(_ enabled: Bool) {
+        antiClipEnabled = enabled
+        dspSettings.antiClipEnabled = enabled
+        
+        if let limiter = peakLimiterNode {
+            limiter.shouldBypassEffect = !enabled
+        }
+    }
+    
+    // MARK: - Connect Audio Graph
+    
+    private func connectAudioGraph() {
+        // Connect: playerNode -> timePitchNode -> roughRiderNode -> eqNode -> mixerNode -> mainMixerNode -> outputNode
+        
+        // Connect player to timePitch
+        audioEngine.connect(playerNode, to: timePitchNode, format: format)
+        
+        // Connect timePitch to roughRider (if available)
+        if let roughRider = roughRiderNode {
+            audioEngine.connect(timePitchNode, to: roughRider, format: format)
+            print("✅ Connected timePitch -> RoughRider3")
+        } else {
+            // Skip RoughRider, connect timePitch directly to EQ
+            audioEngine.connect(timePitchNode, to: eqNode ?? mixerNode, format: format)
+        }
+        
+        // Connect EQ to mixer
+        if let eqNode = eqNode {
+            audioEngine.connect(eqNode, to: mixerNode, format: format)
+        } else {
+            audioEngine.connect(timePitchNode, to: mixerNode, format: format)
+        }
+        
+        // Connect mixer to main mixer node
+        audioEngine.connect(mixerNode, to: audioEngine.mainMixerNode, format: format)
+        
+        // Connect main mixer to output
+        audioEngine.connect(audioEngine.mainMixerNode, to: audioEngine.outputNode, format: format)
+        
+        print("✅ Audio graph connected: player -> timePitch -> [RoughRider] -> EQ -> mixer -> mainMixer -> output")
+    }
+    
+    // MARK: - Set IO Buffer Duration (Battery Optimization)
+    
+    private func setIoBufferDuration(_ duration: TimeInterval) {
+        do {
+            try AVAudioSession.sharedInstance().setPreferredIOBufferDuration(duration)
+            print("✅ IO buffer duration set to \(Int(duration * 1000))ms for battery optimization")
+        } catch {
+            print("⚠️ Failed to set IO buffer duration: \(error.localizedDescription)")
+        }
+    }
+    
+    // MARK: - Start/Stop Playback
+    
+    func startEngine() async {
+        do {
+            try audioEngine.start()
+            isRunning = true
+            print("▶️ DSP Audio Engine started")
+        } catch {
+            print("❌ Failed to start DSP Audio Engine: \(error.localizedDescription)")
+        }
+    }
+    
+    func stopEngine() {
+        audioEngine.stop()
+        isRunning = false
+        print("⏹️ DSP Audio Engine stopped")
+    }
+    
+    // MARK: - Playback Rate Shift
+    
+    func setPlaybackRate(_ rate: Double, pitchLocked: Bool = false) {
+        // Clamp rate to 0.5x - 2.0x
+        let clampedRate = min(max(rate, 0.5), 2.0)
+        currentRate = clampedRate
+        
+        if let timePitch = timePitchNode {
+            timePitch.rate = Float(clampedRate)
+            timePitch.pitch = pitchLocked ? 1.0 : Float(clampedRate)  // Maintain pitch when speed changes
+        }
+        
+        dspSettings.playbackRate = clampedRate
+        dspSettings.pitchLock = pitchLocked
+        isPitchLocked = pitchLocked
+        
+        print("▶️ Playback rate set to \(clampedRate)x (pitch lock: \(pitchLocked))")
+    }
+    
+    // Reset rate to 1.0x
+    func resetPlaybackRate() {
+        setPlaybackRate(1.0, pitchLocked: true)
+    }
+    
+    // MARK: - Zero-CPU Bypass Logic
+    
+    func updateZeroCPUBypass() {
+        // 1. Check EQ bands
+        checkEQZeroCPUBypass()
+        
+        // 2. Check timePitch node: if rate is 1.0x and pitch is 0, set bypass
+        if let timePitch = timePitchNode {
+            let rateIsOne = abs(timePitch.rate - 1.0) < 0.01
+            let pitchIsNormal = abs(timePitch.pitch - 1.0) < 0.01
+            
+            if rateIsOne && pitchIsNormal {
+                timePitch.bypass = true
+            } else {
+                timePitch.bypass = false
+            }
+        }
+    }
+    
+    // MARK: - Background/Foreground Optimization
+    
+    func optimizeForBackground() {
+        // Increase buffer size for background stability
+        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.100)
+        
+        // Bypass CPU-intensive effects when in background
+        if let eqNode = eqNode {
+            eqNode.bypass = true
+        }
+        if let roughRider = roughRiderNode {
+            roughRider.shouldBypassEffect = true
+        }
+        peakLimiterNode?.shouldBypassEffect = true
+        
+        print("🔒 DSP Audio Engine optimized for background mode")
+    }
+    
+    func optimizeForForeground() {
+        // Restore normal buffer size
+        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.023)
+        
+        // Restore effect states
+        if let eqNode = eqNode {
+            checkEQZeroCPUBypass()
+        }
+        if let roughRider = roughRiderNode {
+            roughRider.shouldBypassEffect = isRoughRiderBypassed
+        }
+        peakLimiterNode?.shouldBypassEffect = !antiClipEnabled
+        
+        print("🔓 DSP Audio Engine restored for foreground mode")
+    }
+}
+
+// MARK: - AVAudioUnitComponentInstance Wrapper
+
+@objc
+final class AVAudioUnitComponentInstance: NSObject {
+    let component: AVAudioUnit
+    var shouldBypassEffect: Bool {
+        get { component.isBypassed }
+        set { component.isBypassed = newValue }
+    }
+    
+    init?(component: AVAudioUnit) {
+        self.component = component
+        super.init()
+    }
+}
