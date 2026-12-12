@@ -669,9 +669,7 @@ struct DetailPage<Header: View, Rows: View>: View {
     var body: some View {
         if horizontalSizeClass == .regular {
             GeometryReader { geometry in
-                if #available(iOS 27.1, *), isFoldable, Self.foldDividesPage(geometry) {
-                    foldingSplit
-                } else if geometry.size.width - Self.headerColumnWidth(for: geometry.size.width) >= minimumRowsWidth {
+                if geometry.size.width - Self.headerColumnWidth(for: geometry.size.width) >= minimumRowsWidth {
                     columns(width: geometry.size.width)
                 } else {
                     // Too narrow for the header column beside the songs -
@@ -708,35 +706,6 @@ struct DetailPage<Header: View, Rows: View>: View {
     /// side. Not the same as the page being wider than tall: with the sidebar
     /// open the page starts 280 points in, the fold sits 175 points from its
     /// edge, and splitting there squeezed the songs into a narrow strip.
-    @available(iOS 27.1, *)
-    private static func foldDividesPage(_ geometry: GeometryProxy) -> Bool {
-        geometry.reservedRegions(kind: .division, options: .includeInactive).contains { fold in
-            fold.frame.height > fold.frame.width
-                && fold.frame.minX >= 300
-                && geometry.size.width - fold.frame.maxX >= 300
-        }
-    }
-
-    /// iPhone Duo held open like a book: the system splits the page at the
-    /// fold - cover and buttons on one half, songs on the other.
-    @available(iOS 27.1, *)
-    private var foldingSplit: some View {
-        ArrangementView {
-            ScrollView {
-                header()
-                    .environment(\.isInDetailPanel, true)
-                    .padding(.horizontal, Design.Spacing.xl)
-                    .padding(.vertical, Design.Spacing.l)
-            }
-            .scrollIndicators(.hidden)
-        } secondary: {
-            list {
-                rows()
-            }
-        }
-        .arrangementViewStyle(.split.axes(.horizontal))
-    }
-
     private static func headerColumnWidth(for width: CGFloat) -> CGFloat {
         min(440, max(300, width * 0.36))
     }
