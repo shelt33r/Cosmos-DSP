@@ -233,13 +233,13 @@ class PlayerEngine: NSObject, ObservableObject {
     private static let pendingCloudStallTimeout: TimeInterval = 45
     /// The total budget for one selection's cloud wait, retries included.
     ///
-    `pendingCloudStallTimeout` bounds a single `waitUntilLocal` call, but
-    the transient-failure branch re-arms the whole wait, and each re-arm
-    starts a fresh stall clock. When the ubiquitous status flaps - ready to
-    `waitUntilLocal`, still pending to the decoder open a moment later -
-    that cycle repeats indefinitely with the transport pinned at `.loading`
-    and no message. This deadline is carried across every retry so the
-    selection always resolves one way or the other.
+    /// `pendingCloudStallTimeout` bounds a single `waitUntilLocal` call, but
+    /// the transient-failure branch re-arms the whole wait, and each re-arm
+    /// starts a fresh stall clock. When the ubiquitous status flaps - ready to
+    /// `waitUntilLocal`, still pending to the decoder open a moment later -
+    /// that cycle repeats indefinitely with the transport pinned at `.loading`
+    /// and no message. This deadline is carried across every retry so the
+    /// selection always resolves one way or the other.
     private static let pendingCloudRetryBudget: TimeInterval = 180
     private var isLoadingTrack = false {
         didSet {
