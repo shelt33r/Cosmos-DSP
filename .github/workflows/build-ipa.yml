@@ -16,6 +16,10 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Select the newest Xcode available on the runner
+      - name: Select latest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+
       # Build the Release IPA without signing using standard xcodebuild
       - name: Build Release IPA
         run: |
@@ -27,7 +31,8 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="" \
+            OTHER_CPLUSPLUSFLAGS='$(inherited) -std=c++20 -fexperimental-library'
 
       # Package the app into Payload directory and create IPA
       - name: Package IPA
