@@ -39,10 +39,10 @@ jobs:
             echo "❌ Could not find built app"
             exit 1
           fi
-          cp -R "$APP_PATH" Payload/CosmosDSP-v1.${{ github.run_number }}.app
+          cp -R "$APP_PATH" Payload/
 
-          # Create the IPA using xcrun
-          xcrun -logos PackageApplicationPayload -o "CosmosDSP-v1.${{ github.run_number }}.ipa" Payload/CosmosDSP-v1.${{ github.run_number }}.app
+          # Package the Payload folder into an IPA (a zip archive)
+          zip -qry "CosmosDSP-v1.${{ github.run_number }}.ipa" Payload
 
           echo "✅ IPA built: CosmosDSP-v1.${{ github.run_number }}.ipa"
 
