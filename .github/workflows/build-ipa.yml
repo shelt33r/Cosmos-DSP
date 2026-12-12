@@ -1,57 +1,40 @@
-name: Build Cosmos Music Player IPA
+name: Build IPA
 
 on:
   workflow_dispatch:
-    # Manual trigger button in the Actions UI
 
 jobs:
   build-ipa:
-    name: Build IPA
     runs-on: macos-15
 
     steps:
-      # Checkout the repository
       - name: Checkout code
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # Select the newest Xcode available on the runner
-      - name: Select latest Xcode
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
-
-      # Build the Release IPA without signing using standard xcodebuild
       - name: Build Release IPA
         run: |
+          sudo xcode-select -s $(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
           xcodebuild \
             -project "Cosmos Music Player.xcodeproj" \
             -scheme "Cosmos Music Player" \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
+            CLANG_CXX_LANGUAGE_STANDARD=c++20 \
+            OTHER_CPLUSPLUSFLAGS='$(inherited) -std=c++20 -fexperimental-library' \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            OTHER_CPLUSPLUSFLAGS='$(inherited) -std=c++20 -fexperimental-library'
+            CODE_SIGN_IDENTITY=""
 
-      # Package the app into Payload directory and create IPA
       - name: Package IPA
         run: |
           mkdir -p Payload
-          # Find the built app
-          APP_PATH=$(find build/Build/Products/Release-iphoneos -name "Cosmos Music Player.app" -type d | head -1)
-          if [ -z "$APP_PATH" ]; then
-            echo "❌ Could not find built app"
-            exit 1
-          fi
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -name "*.app" -maxdepth 1)
           cp -R "$APP_PATH" Payload/
-
-          # Package the Payload folder into an IPA (a zip archive)
           zip -qry "CosmosDSP-v1.${{ github.run_number }}.ipa" Payload
 
-          echo "✅ IPA built: CosmosDSP-v1.${{ github.run_number }}.ipa"
-
-      # Upload IPA as artifact
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
