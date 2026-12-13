@@ -138,10 +138,8 @@ final class DSPAudioEngineManager: ObservableObject {
         playerNode = AVAudioPlayerNode()
         audioEngine.attach(playerNode)
 
-        // Create and configure AVAudioUnitVarispeed for clean resampling
-        let node = AVAudioUnitVarispeed()
-        node.bypass = true
-        node.rate = 1.0
+        // Create and configure AVAudioUnitVarispeed for clean max-quality resampling
+        let node = makeVarispeedNode()
         audioEngine.attach(node)
         varispeedNode = node
 
@@ -216,11 +214,9 @@ final class DSPAudioEngineManager: ObservableObject {
         activeExternalEngine = engine
         activeExternalMixerNode = mixer
 
-        // Varispeed node (clean resampling)
+        // Varispeed node (clean max-quality resampling)
         if varispeedNode == nil || varispeedNode?.engine !== engine {
-            let newNode = AVAudioUnitVarispeed()
-            newNode.rate = 1.0
-            newNode.bypass = true
+            let newNode = makeVarispeedNode()
             engine.attach(newNode)
             varispeedNode = newNode
         }
@@ -320,6 +316,22 @@ final class DSPAudioEngineManager: ObservableObject {
                 continuation.resume(returning: avAudioUnit)
             }
         }
+    }
+
+    private func makeVarispeedNode() -> AVAudioUnitVarispeed {
+        let node = AVAudioUnitVarispeed()
+        node.rate = 1.0
+        node.bypass = true
+        var quality: UInt32 = 127 // kRenderQuality_Max
+        AudioUnitSetProperty(
+            node.audioUnit,
+            kAudioUnitProperty_RenderQuality,
+            kAudioUnitScope_Global,
+            0,
+            &quality,
+            UInt32(MemoryLayout<UInt32>.size)
+        )
+        return node
     }
 
     private func makePeakLimiterNode() -> AVAudioUnitEffect {
