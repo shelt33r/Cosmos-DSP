@@ -1525,6 +1525,26 @@ class LibraryIndexer: NSObject, ObservableObject {
             return .failed
         }
 
+        // Without entitlements, security-scoped access to picker / iCloud Drive
+        // files is lost after relaunch. Copy anything outside Documents into
+        // Documents while access is open, then index the local copy.
+        let documentsURL = AppPaths.documentsURL.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedSource = fileURL.standardizedFileURL.resolvingSymlinksInPath()
+        if !resolvedSource.path.hasPrefix(documentsURL.path + "/") {
+            let didStartAccess = fileURL.startAccessingSecurityScopedResource()
+            let localCopy: URL
+            do {
+                localCopy = try copyIntoDocuments(fileURL, documentsURL: documentsURL)
+            } catch {
+                if didStartAccess { fileURL.stopAccessingSecurityScopedResource() }
+                print("❌ Failed to copy external file into Documents: \(fileURL.lastPathComponent): \(error)")
+                return .failed
+            }
+            if didStartAccess { fileURL.stopAccessingSecurityScopedResource() }
+            print("📥 Copied external file into Documents: \(localCopy.lastPathComponent)")
+            return await processExternalFileResult(localCopy, allowExcludedReimport: allowExcludedReimport)
+        }
+
         do {
             print("🎵 Starting to process external file: \(fileURL.lastPathComponent)")
             print("📱 Processing external file from: \(fileURL.path)")
@@ -1592,6 +1612,35 @@ class LibraryIndexer: NSObject, ObservableObject {
         }
     }
     
+    /// Copies `sourceURL` into Documents. Reuses an identical existing file
+    /// (same name and size) instead of creating duplicates.
+    private func copyIntoDocuments(_ sourceURL: URL, documentsURL: URL) throws -> URL {
+        let fm = FileManager.default
+        try fm.createDirectory(at: documentsURL, withIntermediateDirectories: true)
+
+        let baseName = sourceURL.deletingPathExtension().lastPathComponent
+        let ext = sourceURL.pathExtension
+        let sourceSize = (try? sourceURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1
+
+        var candidate = documentsURL.appendingPathComponent(sourceURL.lastPathComponent)
+        var index = 1
+        while fm.fileExists(atPath: candidate.path) {
+            let existingSize = (try? candidate.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -2
+            if existingSize == sourceSize { return candidate }
+            let name = ext.isEmpty ? "\(baseName) (\(index))" : "\(baseName) (\(index)).\(ext)"
+            candidate = documentsURL.appendingPathComponent(name)
+            index += 1
+        }
+
+        var coordinatorError: NSError?
+        var copyError: Error?
+        NSFileCoordinator().coordinate(readingItemAt: sourceURL, options: [], error: &coordinatorError) { readableURL in
+            do { try fm.copyItem(at: readableURL, to: candidate) } catch { copyError = error }
+        }
+        if let error = coordinatorError ?? copyError { throw error }
+        return candidate
+    }
+
     @objc private func queryDidGatherInitialResults() {
         print("🔍 NSMetadataQuery gathered initial results: \(metadataQuery.resultCount) items")
         for i in 0..<metadataQuery.resultCount {
@@ -2360,17 +2409,7 @@ class LibraryIndexer: NSObject, ObservableObject {
             return
         }
 
-        let isLocalFile = !fileURL.path.contains("Mobile Documents")
-
-        if !isLocalFile {
-            let status = await AppCoordinator.shared.iCloudStatus
-            let isAvailable = await AppCoordinator.shared.isiCloudAvailable
-            if status == .authenticationRequired || !isAvailable {
-                print("🚫 Skipping iCloud file processing - iCloud authentication required: \(fileURL.lastPathComponent)")
-                return
-            }
-        }
-
+        // Local-only mode: every file handed to us is processed as local.
         guard await isActiveScan(generation) else { return }
         await Perf.measure("Index file") {
             await processLocalFile(fileURL, generation: generation)
@@ -2382,7 +2421,8 @@ class LibraryIndexer: NSObject, ObservableObject {
             guard await isActiveScan(generation) else { return }
             print("🎵 Starting to process file: \(fileURL.lastPathComponent)")
             
-            let isLocalFile = !fileURL.path.contains("Mobile Documents")
+            // Local-only mode (no iCloud entitlements): treat every file as local.
+            let isLocalFile = true
             
             // A row that only wants the genre/BPM/year backfill must not
             // trigger a download of an offloaded song - see isTagRefreshOnly.

@@ -92,79 +92,17 @@ class AppCoordinator: ObservableObject {
             await playerEngine.ensureSavedStateRestored()
         }
 
-        // Resolve the iCloud container once, off the main actor, before
-        // anything asks for it. Everything downstream then hits the cache.
-        await Task.detached(priority: .userInitiated) {
-            StateManager.shared.prewarmiCloudContainer()
-        }.value
-
-        // Check iCloud status
-        let status = await checkiCloudStatus()
-        iCloudStatus = status
+        // Local-only mode: sideloaded builds have no iCloud / App Group
+        // entitlements, so never touch the ubiquity container.
+        iCloudStatus = .offline
+        isiCloudAvailable = false
 
         // Notify CloudDownloadManager about status change
         NotificationCenter.default.post(name: NSNotification.Name("iCloudAuthStatusChanged"), object: nil)
 
-        // Check if we should auto-scan based on last scan date
-        let settings = DeleteSettings.load()
-        print("📅 Current lastLibraryScanDate: \(settings.lastLibraryScanDate?.description ?? "nil")")
-        let shouldAutoScan = shouldPerformAutoScan(
-            lastScanDate: settings.lastLibraryScanDate,
-            interval: settings.libraryScanInterval
-        )
-
-        if shouldAutoScan {
-            print("🔄 App launched after long time - starting automatic library scan")
-        } else {
-            print("⏭️ Recent app launch - skipping automatic scan (use manual sync button)")
-        }
-
-        switch status {
-        case .available:
-            isiCloudAvailable = true
-            await forceiCloudFolderCreation()
-            await syncFavorites()
-
-            // Only auto-scan if it's been a while or never scanned
-            if shouldAutoScan {
-                await startLibraryIndexing()
-            }
-            print("App initialized with iCloud sync")
-
-        case .notSignedIn:
-            isiCloudAvailable = false
-            initializationError = AppCoordinatorError.iCloudNotSignedIn
-            // Still initialize in local mode for functionality
-            if shouldAutoScan {
-                await startOfflineLibraryIndexing()
-            }
-            print("App initialized in local mode - iCloud not signed in")
-
-        case .containerUnavailable, .error(_):
-            isiCloudAvailable = false
-            initializationError = AppCoordinatorError.iCloudContainerInaccessible
-            // Still initialize in local mode for functionality
-            if shouldAutoScan {
-                await startOfflineLibraryIndexing()
-            }
-            print("App initialized in local mode - iCloud container unavailable")
-
-        case .authenticationRequired:
-            isiCloudAvailable = false
-            showSyncAlert = true
-            if shouldAutoScan {
-                await startOfflineLibraryIndexing()
-            }
-            print("App initialized in local mode - iCloud authentication required")
-
-        case .offline:
-            isiCloudAvailable = false
-            // No error - this is true offline mode
-            if shouldAutoScan {
-                await startOfflineLibraryIndexing()
-            }
-            print("App initialized in offline mode")
-        }
+        // Always scan the local Documents folder on launch.
+        await startOfflineLibraryIndexing()
+        print("App initialized in local (offline) mode - scanning \(AppPaths.documentsURL.path)")
 
         // A restore that failed at the start (database still opening) gets
         // one more try now that startup work is done; one still in flight is
@@ -740,8 +678,8 @@ class AppCoordinator: ObservableObject {
         }
 
         // For manual sync, always attempt to re-index to catch new files
-        print("📋 Performing manual sync - user requested fresh library scan")
-        await startLibraryIndexing()
+        print("📋 Performing manual sync - scanning local Documents folder")
+        await startOfflineLibraryIndexing()
     }
     
     func getAllAlbums() throws -> [Album] {
