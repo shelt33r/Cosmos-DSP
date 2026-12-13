@@ -273,7 +273,7 @@ struct PlayerView: View {
                     .transition(.opacity)
             } else {
                 artworkSection(size: artworkSize)
-                    .padding(.top, 16)
+                    .padding(.top, 28)
                     .transition(.opacity)
                 Spacer(minLength: Design.Spacing.l)
                 titleRow(track: track)
