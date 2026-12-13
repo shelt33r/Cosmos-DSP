@@ -715,6 +715,48 @@ class PlayerEngine: NSObject, ObservableObject {
         return false
     }
 
+    private func connectDSPChain(format: AVAudioFormat?) {
+        dspAudioEngine.prepareNodes(for: audioEngine, mixer: audioEngine.mainMixerNode)
+
+        var upstreamNode: AVAudioNode = playerNode
+
+        if let timePitch = dspAudioEngine.activeTimePitchNode, timePitch.engine === audioEngine {
+            audioEngine.connect(upstreamNode, to: timePitch, format: format)
+            upstreamNode = timePitch
+        }
+
+        if let roughRider = dspAudioEngine.activeRoughRiderNode, roughRider.engine === audioEngine {
+            audioEngine.connect(upstreamNode, to: roughRider, format: format)
+            upstreamNode = roughRider
+        }
+
+        // Connect: upstream -> EQ -> mainMixerNode
+        eqManager.insertEQIntoAudioGraph(between: upstreamNode, and: audioEngine.mainMixerNode, format: format)
+
+        // Connect: mainMixerNode -> peakLimiterNode (-0.5 dB) -> outputNode
+        if let peakLimiter = dspAudioEngine.activePeakLimiterNode, peakLimiter.engine === audioEngine {
+            audioEngine.disconnectNodeInput(audioEngine.outputNode)
+            audioEngine.connect(audioEngine.mainMixerNode, to: peakLimiter, format: nil)
+            audioEngine.connect(peakLimiter, to: audioEngine.outputNode, format: nil)
+        } else {
+            audioEngine.connect(audioEngine.mainMixerNode, to: audioEngine.outputNode, format: nil)
+        }
+
+        // Re-apply all persisted DSP settings onto the active nodes in real time
+        dspAudioEngine.applyAllSettings()
+    }
+
+    private func loadRoughRiderAsyncAndReconnectIfNeeded(format: AVAudioFormat?) {
+        let engine = audioEngine
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let attached = await self.dspAudioEngine.loadRoughRiderIfNeeded(for: engine)
+            guard attached, self.audioEngine === engine else { return }
+            let targetFormat = format ?? self.audioFile?.processingFormat ?? self.playerNode.outputFormat(forBus: 0)
+            self.reconfigureAudioEngineForNewFormat(targetFormat)
+        }
+    }
+
     private func reconfigureAudioEngineForNewFormat(_ format: AVAudioFormat) {
         // Force reconfiguration for new sample rate - stop engine if needed
         let wasRunning = audioEngine.isRunning
@@ -724,15 +766,25 @@ class PlayerEngine: NSObject, ObservableObject {
         }
         print("🔧 Reconfiguring audio engine for new format: \(format.sampleRate)Hz")
         // Disconnect all nodes to rebuild the graph
+        audioEngine.disconnectNodeInput(audioEngine.outputNode)
         audioEngine.disconnectNodeInput(audioEngine.mainMixerNode)
+        if let peakLimiter = dspAudioEngine.activePeakLimiterNode, peakLimiter.engine === audioEngine {
+            audioEngine.disconnectNodeInput(peakLimiter)
+        }
+        if let roughRider = dspAudioEngine.activeRoughRiderNode, roughRider.engine === audioEngine {
+            audioEngine.disconnectNodeInput(roughRider)
+        }
+        if let timePitch = dspAudioEngine.activeTimePitchNode, timePitch.engine === audioEngine {
+            audioEngine.disconnectNodeInput(timePitch)
+        }
         audioEngine.disconnectNodeInput(playerNode)
-        // Reconnect with EQ: playerNode -> EQ -> mainMixerNode
-        eqManager.insertEQIntoAudioGraph(between: playerNode, and: audioEngine.mainMixerNode, format: format)
+        // Reconnect: playerNode -> timePitch -> [RoughRider3] -> EQ -> mainMixerNode -> peakLimiter -> outputNode
+        connectDSPChain(format: format)
         audioEngine.prepare()
         // Stamped before the restart below, so the notification that restart
         // provokes falls inside the window.
         lastSelfInducedGraphRebuildAt = Date()
-        print("✅ Audio engine reconfigured with EQ for sample rate: \(format.sampleRate)Hz")
+        print("✅ Audio engine reconfigured with DSP chain + EQ for sample rate: \(format.sampleRate)Hz")
         // Restart engine if it was running
         if wasRunning {
             do {
@@ -900,12 +952,8 @@ class PlayerEngine: NSObject, ObservableObject {
         audioEngine.attach(playerNode)
         // Set up EQ manager with the audio engine
         eqManager.setAudioEngine(audioEngine)
-        // Connect playerNode -> EQ -> mainMixerNode. AVAudioEngine owns the
-        // mainMixerNode -> outputNode connection and negotiates that format
-        // with the current hardware route. Supplying the mixer's format to the
-        // output node can raise an Objective-C exception when CarPlay is fixed
-        // at a different sample rate from the source file.
-        eqManager.insertEQIntoAudioGraph(between: playerNode, and: audioEngine.mainMixerNode, format: format)
+        // Connect: playerNode -> timePitch -> [RoughRider3] -> EQ -> mainMixerNode -> peakLimiter (-0.5 dB) -> outputNode
+        connectDSPChain(format: format)
         // Every engine this class builds - a route recovery, a CarPlay
         // takeover, a media-services reset - comes with a fresh mixer at
         // unity, so volume levelling has to be put back on it here.
@@ -914,8 +962,10 @@ class PlayerEngine: NSObject, ObservableObject {
         audioEngine.prepare()
         // Building the graph is a configuration change of our own making too.
         lastSelfInducedGraphRebuildAt = Date()
+        // Asynchronously load RoughRider3 AUv3 if installed and splice it in.
+        loadRoughRiderAsyncAndReconnectIfNeeded(format: format)
         // Don't start the engine here - wait until we actually need to play
-        print("✅ Audio engine configured and prepared with EQ integration, format: \(format?.description ?? "auto")")
+        print("✅ Audio engine configured and prepared with DSP chain + EQ integration, format: \(format?.description ?? "auto")")
     }
 
 

@@ -247,6 +247,10 @@ struct SettingsView: View {
     private var playbackPage: some View {
         Form {
             Section {
+                NavigationLink(destination: DSPControlView()) {
+                    Label("DSP и RoughRider3", systemImage: "dial.medium")
+                }
+
                 NavigationLink(destination: EQSettingsView()) {
                     Label(Localized.graphicEqualizer, systemImage: "slider.horizontal.3")
                 }

@@ -104,6 +104,7 @@ final class DSPAudioEngineManager: ObservableObject {
     @Published var currentRate: Double = 1.0
     @Published var isPitchLocked = false
     @Published var isRoughRiderBypassed: Bool = false
+    @Published var isRoughRiderAvailable: Bool = false
     @Published var antiClipEnabled: Bool = true
     @Published var outputLevelDB: Double = 0.0
 
@@ -115,13 +116,24 @@ final class DSPAudioEngineManager: ObservableObject {
     private var peakLimiterNode: AVAudioUnitEffect?
     private var mixerNode: AVAudioMixerNode!
 
+    // External engine tracking (when DSP nodes are hosted inside PlayerEngine)
+    private weak var activeExternalEngine: AVAudioEngine?
+    private weak var activeExternalMixerNode: AVAudioMixerNode?
+    private var isLoadingRoughRider = false
+
     // DSP Settings
     private let dspSettings = DSPSettings()
 
     // Equalizer (native AVAudioUnitEQ)
     private var eqNode: AVAudioUnitEQ?
 
-    private init() {}
+    private init() {
+        currentRate = dspSettings.playbackRate
+        isPitchLocked = dspSettings.pitchLock
+        isRoughRiderBypassed = dspSettings.roughRiderBypass
+        antiClipEnabled = dspSettings.antiClipEnabled
+        outputLevelDB = dspSettings.roughRiderOutputLevel
+    }
 
     // MARK: - Setup Audio Engine
 
@@ -138,7 +150,7 @@ final class DSPAudioEngineManager: ObservableObject {
         timePitchNode = AVAudioUnitTimePitch()
         timePitchNode.bypass = true
         timePitchNode.rate = 1.0
-        timePitchNode.pitch = 1.0  // 1.0 = normal pitch
+        timePitchNode.pitch = 0.0  // 0.0 cents = normal pitch
         audioEngine.attach(timePitchNode)
 
         // Create mixer node
@@ -197,12 +209,89 @@ final class DSPAudioEngineManager: ObservableObject {
         }
     }
 
-    // MARK: - Configure RoughRider3 AUv3
+    // MARK: - External AVAudioEngine Integration (PlayerEngine)
 
-    private func configureRoughRider() async {
-        // Try to find and instantiate the system-installed Audio Damage
-        // RoughRider3 AUv3. Match by component type only and filter by name,
-        // so any RoughRider version from the vendor is picked up.
+    /// Exposed active DSP nodes for embedding directly inside PlayerEngine's audio graph.
+    var activeTimePitchNode: AVAudioUnitTimePitch? { timePitchNode }
+    var activeRoughRiderNode: AVAudioUnit? { roughRiderNode }
+    var activePeakLimiterNode: AVAudioUnitEffect? { peakLimiterNode }
+
+    /// Synchronously prepares and attaches `timePitchNode` and `peakLimiterNode`
+    /// onto an external `AVAudioEngine` (e.g. `PlayerEngine.audioEngine`) and
+    /// applies persisted `DSPSettings`. Safe to call multiple times or after
+    /// `PlayerEngine` replaces its `AVAudioEngine` instance.
+    func prepareNodes(for engine: AVAudioEngine, mixer: AVAudioMixerNode? = nil) {
+        activeExternalEngine = engine
+        activeExternalMixerNode = mixer
+
+        // TimePitch node
+        if timePitchNode == nil || timePitchNode.engine !== engine {
+            let newNode = AVAudioUnitTimePitch()
+            newNode.rate = 1.0
+            newNode.pitch = 0.0
+            newNode.bypass = true
+            engine.attach(newNode)
+            timePitchNode = newNode
+        }
+
+        // Peak Limiter (-0.5 dB ceiling)
+        if peakLimiterNode == nil || peakLimiterNode.engine !== engine {
+            let limiter = makePeakLimiterNode()
+            engine.attach(limiter)
+            peakLimiterNode = limiter
+        }
+
+        // If RoughRider3 was previously attached to a different engine, drop it
+        // so `loadRoughRiderIfNeeded(for:)` re-instantiates it for the new engine.
+        if let existingRR = roughRiderNode, existingRR.engine !== engine {
+            roughRiderNode = nil
+            isRoughRiderAvailable = false
+        }
+
+        applyAllSettings()
+    }
+
+    /// Asynchronously loads RoughRider3 AUv3 onto `engine` if installed and not
+    /// already attached. Returns `true` if a new node was attached (caller should
+    /// reconnect the audio graph to splice it in).
+    @discardableResult
+    func loadRoughRiderIfNeeded(for engine: AVAudioEngine) async -> Bool {
+        if let existing = roughRiderNode, existing.engine === engine {
+            applyAllSettings()
+            return false
+        }
+        guard !isLoadingRoughRider else { return false }
+        isLoadingRoughRider = true
+        defer { isLoadingRoughRider = false }
+
+        guard let unit = await instantiateRoughRiderUnit() else {
+            return false
+        }
+
+        // Make sure the caller didn't swap out engines while awaiting instantiation.
+        guard activeExternalEngine === engine || activeExternalEngine == nil else {
+            return false
+        }
+
+        roughRiderNode = unit
+        isRoughRiderAvailable = true
+        engine.attach(unit)
+        applyAllSettings()
+        print("✅ RoughRider3 AUv3 attached to external AVAudioEngine")
+        return true
+    }
+
+    /// Applies all saved settings (`playbackRate`, `pitchLock`, `roughRiderBypass`,
+    /// `roughRiderOutputLevel`, `antiClipEnabled`) to the currently active nodes.
+    func applyAllSettings() {
+        setPlaybackRate(dspSettings.playbackRate, pitchLocked: dspSettings.pitchLock)
+        setRoughRiderBypass(dspSettings.roughRiderBypass)
+        setRoughRiderOutputLevel(dspSettings.roughRiderOutputLevel)
+        setAntiClipEnabled(dspSettings.antiClipEnabled)
+        updateZeroCPUBypass()
+    }
+
+    private func instantiateRoughRiderUnit() async -> AVAudioUnit? {
         let componentManager = AVAudioUnitComponentManager.shared()
         let matchingComponents = componentManager.components(
             matching: AudioComponentDescription(
@@ -217,11 +306,10 @@ final class DSPAudioEngineManager: ObservableObject {
             $0.name.contains("RoughRider")
         }) else {
             print("⚠️ RoughRider3 AUv3 not found in system components")
-            roughRiderNode = nil
-            return
+            return nil
         }
 
-        let unit: AVAudioUnit? = await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             AVAudioUnit.instantiate(
                 with: roughRiderComponent.audioComponentDescription,
                 options: []
@@ -232,68 +320,9 @@ final class DSPAudioEngineManager: ObservableObject {
                 continuation.resume(returning: avAudioUnit)
             }
         }
-
-        guard let unit = unit else {
-            roughRiderNode = nil
-            return
-        }
-
-        roughRiderNode = unit
-        audioEngine.attach(unit)
-
-        // Configure RoughRider parameters
-        setRoughRiderBypass(dspSettings.roughRiderBypass)
-        setRoughRiderOutputLevel(dspSettings.roughRiderOutputLevel)
-
-        print("✅ RoughRider3 AUv3 plugin instantiated successfully")
     }
 
-    // Set RoughRider bypass state
-    func setRoughRiderBypass(_ bypass: Bool) {
-        if let roughRider = roughRiderNode {
-            // RoughRider uses shouldBypassEffect on the underlying AUAudioUnit
-            roughRider.auAudioUnit.shouldBypassEffect = bypass
-            isRoughRiderBypassed = bypass
-            dspSettings.roughRiderBypass = bypass
-        }
-    }
-
-    // Set RoughRider output level (-18 dB to +12 dB)
-    func setRoughRiderOutputLevel(_ levelDB: Double) {
-        // Clamp to valid range: -18 ... +12
-        let clampedLevel = min(max(levelDB, -18.0), 12.0)
-        outputLevelDB = clampedLevel
-
-        if let roughRider = roughRiderNode {
-            // Apply the level via the mixer's output volume after the effect
-            // chain; AVAudioMixerNode exposes .outputVolume, not .gain.
-            let gainFactor = pow(10.0, clampedLevel / 20.0)
-            mixerNode?.outputVolume = Float(gainFactor)
-            dspSettings.roughRiderOutputLevel = clampedLevel
-        }
-    }
-
-    // Request RoughRider3 UI view controller (via CoreAudioKit)
-    func requestRoughRiderViewController() async -> UIViewController? {
-        // Use CoreAudioKit to present the Audio Unit's view controller
-        // This requires import CoreAudioKit at the module level
-        guard let roughRider = roughRiderNode else {
-            print("⚠️ No RoughRider3 unit available to present UI")
-            return nil
-        }
-        return await withCheckedContinuation { continuation in
-            roughRider.auAudioUnit.requestViewController { viewController in
-                continuation.resume(returning: viewController)
-            }
-        }
-    }
-
-    // MARK: - Configure Peak Limiter (AUPeakLimiter)
-
-    private func configurePeakLimiter() {
-        // AVAudioUnitPeakLimiter does not exist in AVFoundation; the system
-        // peak limiter is reached through a plain AVAudioUnitEffect wrapping
-        // Apple's AUPeakLimiter component.
+    private func makePeakLimiterNode() -> AVAudioUnitEffect {
         let description = AudioComponentDescription(
             componentType: kAudioUnitType_Effect,
             componentSubType: kAudioUnitSubType_PeakLimiter,
@@ -303,8 +332,6 @@ final class DSPAudioEngineManager: ObservableObject {
         )
         let peakLimiter = AVAudioUnitEffect(audioComponentDescription: description)
 
-        // -0.5 dB ceiling: AUPeakLimiter's parameters are raw AudioUnit
-        // parameters - PreGain in dB, AttackTime in seconds.
         AudioUnitSetParameter(
             peakLimiter.audioUnit,
             kLimiterParam_PreGain,
@@ -329,7 +356,74 @@ final class DSPAudioEngineManager: ObservableObject {
             0.1,
             0
         )
+        peakLimiter.auAudioUnit.shouldBypassEffect = !dspSettings.antiClipEnabled
+        return peakLimiter
+    }
 
+    // MARK: - Configure RoughRider3 AUv3
+
+    private func configureRoughRider() async {
+        guard let unit = await instantiateRoughRiderUnit() else {
+            roughRiderNode = nil
+            isRoughRiderAvailable = false
+            return
+        }
+
+        roughRiderNode = unit
+        isRoughRiderAvailable = true
+        audioEngine.attach(unit)
+
+        // Configure RoughRider parameters
+        setRoughRiderBypass(dspSettings.roughRiderBypass)
+        setRoughRiderOutputLevel(dspSettings.roughRiderOutputLevel)
+
+        print("✅ RoughRider3 AUv3 plugin instantiated successfully")
+    }
+
+    // Set RoughRider bypass state
+    func setRoughRiderBypass(_ bypass: Bool) {
+        isRoughRiderBypassed = bypass
+        dspSettings.roughRiderBypass = bypass
+        if let roughRider = roughRiderNode {
+            // RoughRider uses shouldBypassEffect on the underlying AUAudioUnit
+            roughRider.auAudioUnit.shouldBypassEffect = bypass
+        }
+    }
+
+    // Set RoughRider output level (-18 dB to +12 dB)
+    func setRoughRiderOutputLevel(_ levelDB: Double) {
+        // Clamp to valid range: -18 ... +12
+        let clampedLevel = min(max(levelDB, -18.0), 12.0)
+        outputLevelDB = clampedLevel
+        dspSettings.roughRiderOutputLevel = clampedLevel
+
+        let gainFactor = Float(pow(10.0, clampedLevel / 20.0))
+        if let mixer = activeExternalMixerNode ?? mixerNode, roughRiderNode != nil {
+            // Apply the level via the mixer's output volume after the effect
+            // chain; AVAudioMixerNode exposes .outputVolume, not .gain.
+            mixer.outputVolume = gainFactor
+        }
+    }
+
+    // Request RoughRider3 UI view controller (via CoreAudioKit)
+    func requestRoughRiderViewController() async -> UIViewController? {
+        // Use CoreAudioKit to present the Audio Unit's view controller
+        // This requires import CoreAudioKit at the module level
+        guard let roughRider = roughRiderNode else {
+            print("⚠️ No RoughRider3 unit available to present UI")
+            return nil
+        }
+        return await withCheckedContinuation { continuation in
+            roughRider.auAudioUnit.requestViewController { viewController in
+                continuation.resume(returning: viewController)
+            }
+        }
+    }
+
+    // MARK: - Configure Peak Limiter (AUPeakLimiter)
+
+    private func configurePeakLimiter() {
+        let peakLimiter = makePeakLimiterNode()
         audioEngine.attach(peakLimiter)
 
         self.peakLimiterNode = peakLimiter
@@ -478,15 +572,11 @@ final class DSPAudioEngineManager: ObservableObject {
         // Increase buffer size for background stability
         try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.100)
 
-        // Keep EQ bypassed to save CPU, but preserve RoughRider3 and PeakLimiter
-        // compression/protection in background - user experience depends on them
-        if let eqNode = eqNode {
-            eqNode.bypass = true
-        }
-        // Note: RoughRider3 bypass is NOT forced here - compression stays active
-        // Note: PeakLimiter bypass is NOT forced here - -0.5 dB protection stays active
+        // Do NOT force-bypass eqNode, RoughRider3, or PeakLimiter in background:
+        // EQ, compression, and -0.5 dB anti-clip protection stay active while
+        // the screen is locked.
 
-        print("🔒 DSP Audio Engine optimized for background mode")
+        print("🔒 DSP Audio Engine optimized for background mode (effects preserved)")
     }
 
     func optimizeForForeground() {

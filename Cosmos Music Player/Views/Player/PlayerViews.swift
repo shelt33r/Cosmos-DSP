@@ -117,6 +117,7 @@ struct PlayerView: View {
     @State private var isAnimating = false
     @State private var isFavorite = false
     @State private var showPlaylistDialog = false
+    @State private var showDSPSheet = false
     @State private var currentLyrics: Lyrics? = nil
     @State private var isLoadingLyrics = false
     @State private var settings = DeleteSettings.load()
@@ -181,6 +182,12 @@ struct PlayerView: View {
         .sheet(isPresented: $showPlaylistDialog) {
             playlistSheet
         }
+        .sheet(isPresented: $showDSPSheet) {
+            NavigationStack {
+                DSPControlView()
+            }
+            .presentationDetents([.medium, .large])
+        }
         .onAppear {
             Task {
                 await loadAllArtworks()
@@ -243,10 +250,10 @@ struct PlayerView: View {
         // stays a comfortable width and the cover grows with the height,
         // instead of controls stretched edge to edge under a small cover.
         let columnWidth = min(size.width, 720)
-        // The cover takes the height the rest does not need - about 430
+        // The cover takes the height the rest does not need - about 415
         // points for the header, title, progress, controls and bottom row -
         // so a tall screen gets a big cover instead of an empty band above it.
-        let artworkSize = max(160, min(columnWidth - 48, size.height - 430))
+        let artworkSize = max(160, min(columnWidth - 48, size.height - 415))
         // Where the height is what limits the cover - iPhone Duo upright,
         // 670 points wide - the title, progress and controls line up with
         // its edges instead of running 100 points past it on each side. A
@@ -264,8 +271,8 @@ struct PlayerView: View {
                     .frame(maxHeight: .infinity)
                     .transition(.opacity)
             } else {
-                Spacer(minLength: Design.Spacing.s)
                 artworkSection(size: artworkSize)
+                    .padding(.top, 16)
                     .transition(.opacity)
                 Spacer(minLength: Design.Spacing.l)
                 titleRow(track: track)
@@ -590,6 +597,14 @@ struct PlayerView: View {
                 .frame(width: Design.Size.minTouch, height: Design.Size.minTouch)
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel(Localized.audioOutput)
+
+            Button {
+                showDSPSheet = true
+            } label: {
+                bottomRowIcon(systemImage: "dial.medium", isSelected: showDSPSheet)
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
 
             panelButton(.queue, systemImage: "list.bullet", label: Localized.upNext)
         }
@@ -2052,6 +2067,7 @@ struct TrackRowView: View, @MainActor Equatable {
     // Internal state only (does not trigger external redraws)
     @State private var isFavorite = false
     @State private var showPlaylistDialog = false
+    @State private var showDSPSheet = false
     @State private var artworkImage: UIImage?
     @State private var showDeleteConfirmation = false
     // Observed rather than copied into @State: `.equatable()` keeps the parent
