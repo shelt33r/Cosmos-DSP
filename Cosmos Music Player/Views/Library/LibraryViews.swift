@@ -177,45 +177,37 @@ struct LibraryView: View {
                     continue
                 }
 
-                // Start accessing security-scoped resource
-                guard url.startAccessingSecurityScopedResource() else {
-                    print("Failed to access security scoped resource for: \(url.lastPathComponent)")
-                    continue
+                // With asCopy: true this is usually already a sandbox copy;
+                // scope access is harmless if not needed.
+                let hasScope = url.startAccessingSecurityScopedResource()
+                defer { if hasScope { url.stopAccessingSecurityScopedResource() } }
+
+                // Keep a permanent local copy in Documents (the picker's
+                // Inbox/tmp copy can be purged by iOS).
+                let destinationURL = AppPaths.documentsURL.appendingPathComponent(url.lastPathComponent)
+                let fm = FileManager.default
+                if url.standardizedFileURL.path != destinationURL.standardizedFileURL.path {
+                    if fm.fileExists(atPath: destinationURL.path) {
+                        print("ℹ️ Using existing file in Documents: \(destinationURL.lastPathComponent)")
+                    } else {
+                        do {
+                            try fm.createDirectory(at: AppPaths.documentsURL, withIntermediateDirectories: true)
+                            try fm.copyItem(at: url, to: destinationURL)
+                        } catch {
+                            print("❌ Failed to copy \(url.lastPathComponent) into Documents: \(error)")
+                            skippedCount += 1
+                            continue
+                        }
+                    }
                 }
 
-                defer {
-                    url.stopAccessingSecurityScopedResource()
-                }
-
-                do {
-                    // Create bookmark data for persistent access
-                    let bookmarkData = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
-
-                    // Store bookmark data for this file
-                    await storeBookmarkData(bookmarkData, for: url)
-
-                    // Process the file directly from its original location
-                    let imported = await libraryIndexer.processExternalFile(url, allowExcludedReimport: true)
-                    if imported {
-                        addedCount += 1
-                        print("✅ Imported and bookmarked file from original location: \(url.lastPathComponent)")
-                    } else {
-                        skippedCount += 1
-                        print("⏭️ Skipped import (already exists/excluded/error): \(url.lastPathComponent)")
-                    }
-
-                } catch {
-                    print("Failed to create bookmark for \(url.lastPathComponent): \(error)")
-
-                    // Still try to process the file even if bookmark creation fails
-                    let imported = await libraryIndexer.processExternalFile(url, allowExcludedReimport: true)
-                    if imported {
-                        addedCount += 1
-                        print("✅ Imported file from original location (no bookmark): \(url.lastPathComponent)")
-                    } else {
-                        skippedCount += 1
-                        print("⏭️ Skipped import (already exists/excluded/error): \(url.lastPathComponent)")
-                    }
+                let imported = await libraryIndexer.processExternalFile(destinationURL, allowExcludedReimport: true)
+                if imported {
+                    addedCount += 1
+                    print("✅ Imported local copy: \(destinationURL.lastPathComponent)")
+                } else {
+                    skippedCount += 1
+                    print("⏭️ Skipped import (already exists/excluded/error): \(destinationURL.lastPathComponent)")
                 }
             }
 
@@ -239,8 +231,10 @@ struct LibraryView: View {
             }
 
             // Trigger library refresh to update UI
-            if addedCount > 0, let onManualSync = onManualSync {
+            if let onManualSync {
                 _ = await onManualSync()
+            } else {
+                NotificationCenter.default.post(name: NSNotification.Name("LibraryNeedsRefresh"), object: nil)
             }
         }
     }
@@ -2730,8 +2724,11 @@ struct MusicFilePicker: UIViewControllerRepresentable {
     }()
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        // asCopy: iOS copies picked files into the app sandbox, so no
+        // security-scoped bookmarks are needed (sideloaded/GBox builds).
         let picker = UIDocumentPickerViewController(
-            forOpeningContentTypes: Self.audioContentTypes
+            forOpeningContentTypes: Self.audioContentTypes,
+            asCopy: true
         )
 
         picker.delegate = context.coordinator
