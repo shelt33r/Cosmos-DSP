@@ -34,4 +34,18 @@ enum AppPaths {
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
+
+    /// Ensures `Documents/` exists and is non-empty (creates an empty `.keep`
+    /// file if needed) so iOS immediately shows the app's folder under
+    /// "On My iPhone" in the Files app.
+    static func ensureDocumentsFolderVisible() {
+        let fm = FileManager.default
+        let docs = documentsURL
+        try? fm.createDirectory(at: docs, withIntermediateDirectories: true)
+        let contents = (try? fm.contentsOfDirectory(atPath: docs.path)) ?? []
+        if contents.isEmpty {
+            let keepURL = docs.appendingPathComponent(".keep")
+            fm.createFile(atPath: keepURL.path, contents: Data())
+        }
+    }
 }

@@ -42,6 +42,7 @@ struct LibraryView: View {
     @State private var newTracksFoundCount = 0
     @State private var syncCompleted = false
     @State private var showMusicPicker = false
+    @State private var showFolderPicker = false
     @State private var folderOutcome: LinkedFolderImporter.Outcome?
     @State private var filter: LibraryFilter = .all
     @AppStorage("cosmos.library.gridLayout.v2") private var usesGridOnPhone = false
@@ -371,16 +372,14 @@ struct LibraryView: View {
         .animation(.easeInOut(duration: 0.3), value: showSyncToast)
         .animation(.snappy(duration: 0.3), value: filter)
         .animation(.snappy(duration: 0.3), value: usesGrid)
-        .fileImporter(
-            isPresented: $showMusicPicker,
-            allowedContentTypes: MusicFilePicker.audioContentTypes,
-            allowsMultipleSelection: true
-        ) { result in
-            switch result {
-            case .success(let urls):
+        .sheet(isPresented: $showMusicPicker) {
+            MusicFilePicker { urls in
                 importMusicFiles(urls)
-            case .failure(let error):
-                print("❌ Music file importer error: \(error.localizedDescription)")
+            }
+        }
+        .sheet(isPresented: $showFolderPicker) {
+            MusicFolderPicker { url in
+                importFolder(url)
             }
         }
         .linkedFolderAlert($folderOutcome)
@@ -475,7 +474,8 @@ struct LibraryView: View {
         }
     }
 
-    /// Add songs, refresh the library, or import an M3U playlist.
+    /// Add songs, a folder or an M3U playlist: the toolbar's "+" and, on
+    /// the phone, the "Add Music" row at the top of the list.
     @ViewBuilder
     private var addMenuItems: some View {
         Button {
@@ -484,9 +484,9 @@ struct LibraryView: View {
             Label(Localized.addSongsFiles, systemImage: "music.note")
         }
         Button {
-            Task { await AppCoordinator.shared.manualSync() }
+            showFolderPicker = true
         } label: {
-            Label("Обновить медиатеку", systemImage: "arrow.clockwise")
+            Label(Localized.addFolder, systemImage: "folder.badge.plus")
         }
         PlaylistImportMenuButton()
     }

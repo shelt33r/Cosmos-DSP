@@ -34,6 +34,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        AppPaths.ensureDocumentsFolderVisible()
         SiriDiag.log("APP didFinishLaunching")
         SiriDiag.log("APP siri authorization: \(INPreferences.siriAuthorizationStatus().rawValue)")
         requestSiriAuthorizationIfNeeded()
