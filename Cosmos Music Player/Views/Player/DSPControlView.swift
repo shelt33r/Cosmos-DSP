@@ -15,6 +15,7 @@ struct DSPControlView: View {
     @ObservedObject private var dsp = DSPAudioEngineManager.shared
 
     @State private var sliderRate: Double = 1.0
+    @State private var sliderPreamp: Double = 0.0
     @State private var sliderOutputLevel: Double = 0.0
     @State private var showPluginUI = false
     @State private var roughRiderVC: UIViewController?
@@ -100,6 +101,40 @@ struct DSPControlView: View {
                 Text("Чистый ресемплинг (Speed + Pitch)")
             }
 
+            // MARK: - EQ Preamp (Global Gain)
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Preamp")
+                        Spacer()
+                        Text(abs(sliderPreamp) < 0.05 ? "0.0 dB" : String(format: "%+.1f dB", sliderPreamp))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $sliderPreamp, in: -12.0...12.0, step: 0.5) {
+                        EmptyView()
+                    } onEditingChanged: { editing in
+                        if !editing {
+                            EQManager.shared.globalGain = sliderPreamp
+                        }
+                    }
+                    .onChange(of: sliderPreamp) { _, newValue in
+                        EQManager.shared.setLiveGlobalGain(newValue)
+                    }
+                }
+
+                Button {
+                    sliderPreamp = 0.0
+                    EQManager.shared.setLiveGlobalGain(0.0)
+                    EQManager.shared.globalGain = 0.0
+                } label: {
+                    Label("0.0 dB", systemImage: "arrow.counterclockwise")
+                }
+                .disabled(abs(sliderPreamp) < 0.01)
+            } header: {
+                Text("Общее усиление (EQ Preamp)")
+            }
+
             // MARK: - Audio Damage RoughRider3 (AUv3)
             Section {
                 HStack {
@@ -176,6 +211,7 @@ struct DSPControlView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             sliderRate = dsp.currentRate
+            sliderPreamp = min(max(EQManager.shared.globalGain, -12.0), 12.0)
             sliderOutputLevel = dsp.outputLevelDB
         }
         .fullScreenCover(isPresented: $showPluginUI) {

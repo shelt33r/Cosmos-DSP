@@ -213,12 +213,17 @@ class EQManager: ObservableObject {
         // Set the node directly rather than calling applyGlobalGain(): that
         // also pokes SFBAudioEngineManager, which has nothing to do with
         // building the native graph.
+        eqNode.globalGain = Float(globalGain)
         if isEnabled {
-            eqNode.globalGain = Float(globalGain)
+            eqNode.bypass = false
         } else {
-            // Disabling EQ disables the preamp with it - same as applyEQSettings().
-            eqNode.globalGain = 0.0
-            eqNode.bands.forEach { $0.bypass = true }
+            // Keep bands flat & bypassed, but allow globalGain (preamp) to stay
+            // active whenever it is non-zero.
+            for band in eqNode.bands {
+                band.gain = 0.0
+                band.bypass = true
+            }
+            eqNode.bypass = abs(globalGain) < 0.01
         }
 
         // Only reach for the database when we have no band data yet. Calling
@@ -329,11 +334,15 @@ class EQManager: ObservableObject {
         let eqNode = self.eqNode
         
         if !isEnabled || currentPreset == nil {
-            eqNode?.bands.forEach { $0.bypass = true }
-            eqNode?.globalGain = 0.0
+            eqNode?.bands.forEach {
+                $0.gain = 0.0
+                $0.bypass = true
+            }
+            eqNode?.globalGain = Float(globalGain)
+            eqNode?.bypass = abs(globalGain) < 0.01
             
             SFBAudioEngineManager.shared.updateEQSettings()
-            print("🚫 EQ disabled - all bands bypassed")
+            print("🚫 EQ disabled - all bands bypassed (preamp preserved: \(globalGain) dB)")
             return
         }
         
@@ -385,10 +394,25 @@ class EQManager: ObservableObject {
         }
     }
 
+    /// Applies global gain (preamp) directly to the live `AVAudioUnitEQ` node
+    /// without persisting to the database or republishing `@Published` state.
+    func setLiveGlobalGain(_ gainDB: Double) {
+        let clamped = min(max(gainDB, -12.0), 12.0)
+        guard let eqNode else { return }
+        eqNode.globalGain = Float(clamped)
+        if !isEnabled || currentPreset == nil {
+            for band in eqNode.bands {
+                band.gain = 0.0
+                band.bypass = true
+            }
+            eqNode.bypass = abs(clamped) < 0.01
+        } else {
+            eqNode.bypass = false
+        }
+    }
+
     private func applyGlobalGain() {
-        let globalGainFloat = Float(globalGain)
-        eqNode?.globalGain = globalGainFloat
-        
+        setLiveGlobalGain(globalGain)
         SFBAudioEngineManager.shared.updateEQSettings()
     }
 
