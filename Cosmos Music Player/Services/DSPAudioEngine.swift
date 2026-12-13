@@ -13,6 +13,7 @@ import Foundation
 import AVFoundation
 import UIKit
 import AudioToolbox
+import CoreAudioKit
 
 // MARK: - Swift 6 Concurrency compatibility for AVAudioUnit and UIViewController
 // These extensions are required because AVAudioUnit methods like
@@ -276,16 +277,15 @@ final class DSPAudioEngineManager: ObservableObject {
     func requestRoughRiderViewController() async -> UIViewController? {
         // Use CoreAudioKit to present the Audio Unit's view controller
         // This requires import CoreAudioKit at the module level
-        if let roughRider = roughRiderNode {
-            do {
-                return try await roughRider.auAudioUnit.requestViewController()
-            } catch {
-                print("⚠️ Failed to request RoughRider3 UI view controller: \(error.localizedDescription)")
-                return nil
+        guard let roughRider = roughRiderNode else {
+            print("⚠️ No RoughRider3 unit available to present UI")
+            return nil
+        }
+        return await withCheckedContinuation { continuation in
+            roughRider.auAudioUnit.requestViewController { viewController in
+                continuation.resume(returning: viewController)
             }
         }
-        print("⚠️ No RoughRider3 unit available to present UI")
-        return nil
     }
 
     // MARK: - Configure Peak Limiter (AUPeakLimiter)
