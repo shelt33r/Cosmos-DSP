@@ -67,3 +67,25 @@ jobs:
           name: CosmosDSP-v1.${{ github.run_number }}.ipa
           path: CosmosDSP-v1.${{ github.run_number }}.ipa
           retention-days: 30
+
+  queue-watchdog:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Wait 7 minutes and cancel if macOS runner is still queued
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sleep 420
+          STATUS=$(gh api "/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs" \
+            --jq '.jobs[] | select(.name == "build-ipa") | .status')
+          echo "build-ipa status after 7m: ${STATUS:-unknown}"
+          if [ "$STATUS" = "queued" ]; then
+            echo "macOS runner still queued after 7 minutes; cancelling workflow run."
+            gh api -X POST "/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/cancel"
+          else
+            echo "Build already started or completed ($STATUS); exiting cleanly."
+            exit 0
+          fi
