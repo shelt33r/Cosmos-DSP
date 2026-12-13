@@ -2,7 +2,7 @@
 
 **Русский** | [English](README.en.md)
 
-Облегчённый нативный iOS-аудиоплеер на базе [shelt33r/Cosmos-Music-Player](https://github.com/shelt33r/Cosmos-Music-Player), адаптированный для установки через **GBox** и другие сервисы боковой загрузки (sideloading) без платного аккаунта Apple Developer, с полноценной студийной DSP-обработкой звука в реальном времени.
+Облегчённый нативный iOS-аудиоплеер на базе [clquwu/Cosmos-Music-Player](https://github.com/clquwu/Cosmos-Music-Player), адаптированный для установки через **GBox** и другие сервисы боковой загрузки (sideloading) без платного аккаунта Apple Developer, с полноценной студийной DSP-обработкой звука в реальном времени.
 
 ## Основные возможности
 

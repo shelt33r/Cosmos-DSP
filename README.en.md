@@ -2,7 +2,7 @@
 
 [Русский](README.md) | **English**
 
-A lightweight native iOS audio player based on [shelt33r/Cosmos-Music-Player](https://github.com/shelt33r/Cosmos-Music-Player), tailored for sideloading via **GBox** (without a paid Apple Developer account) and enhanced with a real-time native DSP audio pipeline.
+A lightweight native iOS audio player based on [clquwu/Cosmos-Music-Player](https://github.com/clquwu/Cosmos-Music-Player), tailored for sideloading via **GBox** (without a paid Apple Developer account) and enhanced with a real-time native DSP audio pipeline.
 
 ## Key Features
 
