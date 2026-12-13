@@ -768,6 +768,8 @@ struct PlaylistDetailScreen: View {
         case .playlistOrder:
             // Respect the playlist position order (tracks are already loaded in position order)
             return filteredTracks
+        case .trackNumber:
+            return filteredTracks.sorted { TrackSortOption.compareByTrackNumber($0, $1) }
         case .dateNewest:
             return filteredTracks.sorted { ($0.id ?? 0) > ($1.id ?? 0) }
         case .dateOldest:

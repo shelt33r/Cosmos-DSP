@@ -29,14 +29,8 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         SiriDiag.log("APP didFinishLaunching")
         SiriDiag.log("APP siri authorization: \(INPreferences.siriAuthorizationStatus().rawValue)")
         requestSiriAuthorizationIfNeeded()
-        // Set up Siri vocabulary and media context
-        setupSiriIntegration()
-        // BGTaskScheduler only accepts handlers registered before launch
-        // finishes; the analysis runs while charging (AudioAnalysisScheduler).
-        MainActor.assumeIsolated {
-            AudioAnalysisScheduler.shared.register()
-            AudioAnalysisScheduler.shared.start()
-        }
+        // BGTaskScheduler / Siri donations / background spectrum analysis are
+        // disabled in sideloaded builds to avoid unnecessary background wakeups.
         // A launch straight into the background - a Siri request, a
         // background task - may never show the app's window, whose .task is
         // what starts the database suspension coordinator. Without it the

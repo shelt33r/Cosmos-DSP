@@ -177,27 +177,22 @@ struct LibraryView: View {
                     continue
                 }
 
-                // With asCopy: true this is usually already a sandbox copy;
-                // scope access is harmless if not needed.
-                let hasScope = url.startAccessingSecurityScopedResource()
-                defer { if hasScope { url.stopAccessingSecurityScopedResource() } }
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
 
-                // Keep a permanent local copy in Documents (the picker's
-                // Inbox/tmp copy can be purged by iOS).
                 let destinationURL = AppPaths.documentsURL.appendingPathComponent(url.lastPathComponent)
                 let fm = FileManager.default
                 if url.standardizedFileURL.path != destinationURL.standardizedFileURL.path {
-                    if fm.fileExists(atPath: destinationURL.path) {
-                        print("ℹ️ Using existing file in Documents: \(destinationURL.lastPathComponent)")
-                    } else {
-                        do {
-                            try fm.createDirectory(at: AppPaths.documentsURL, withIntermediateDirectories: true)
-                            try fm.copyItem(at: url, to: destinationURL)
-                        } catch {
-                            print("❌ Failed to copy \(url.lastPathComponent) into Documents: \(error)")
-                            skippedCount += 1
-                            continue
+                    do {
+                        try fm.createDirectory(at: AppPaths.documentsURL, withIntermediateDirectories: true)
+                        if fm.fileExists(atPath: destinationURL.path) {
+                            try fm.removeItem(at: destinationURL)
                         }
+                        try fm.copyItem(at: url, to: destinationURL)
+                    } catch {
+                        print("❌ Failed to copy \(url.lastPathComponent) into Documents: \(error)")
+                        skippedCount += 1
+                        continue
                     }
                 }
 
@@ -235,6 +230,18 @@ struct LibraryView: View {
                 _ = await onManualSync()
             } else {
                 NotificationCenter.default.post(name: NSNotification.Name("LibraryNeedsRefresh"), object: nil)
+            }
+        }
+    }
+
+    private func importFolder(_ folderURL: URL) {
+        Task {
+            let result = await LocalFolderImporter.copyFolderIntoDocuments(folderURL)
+            if case .success(let folderName) = result {
+                syncToastIcon = "folder.fill.badge.plus"
+                syncToastColor = .green
+                syncToastMessage = folderName
+                presentToast()
             }
         }
     }
@@ -364,16 +371,35 @@ struct LibraryView: View {
         .animation(.easeInOut(duration: 0.3), value: showSyncToast)
         .animation(.snappy(duration: 0.3), value: filter)
         .animation(.snappy(duration: 0.3), value: usesGrid)
-        .sheet(isPresented: $showMusicPicker) {
-            MusicFilePicker { urls in
+        .fileImporter(
+            isPresented: $showMusicPicker,
+            allowedContentTypes: MusicFilePicker.audioContentTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
                 importMusicFiles(urls)
+            case .failure(let error):
+                print("❌ Music file importer error: \(error.localizedDescription)")
             }
         }
-        .sheet(isPresented: $showFolderPicker) {
-            MusicFolderPicker { url in
-                linkFolder(url)
-            }
-        }
+        .background(
+            Color.clear
+                .fileImporter(
+                    isPresented: $showFolderPicker,
+                    allowedContentTypes: [.folder],
+                    allowsMultipleSelection: false
+                ) { result in
+                    switch result {
+                    case .success(let urls):
+                        if let folderURL = urls.first {
+                            importFolder(folderURL)
+                        }
+                    case .failure(let error):
+                        print("❌ Folder importer error: \(error.localizedDescription)")
+                    }
+                }
+        )
         .linkedFolderAlert($folderOutcome)
         .onChange(of: router.importRequest) { _, _ in
             showMusicPicker = true
@@ -525,7 +551,7 @@ struct LibraryView: View {
     private func filteredEntries(playlists: [Entry], albums: [Entry], artists: [Entry]) -> [Entry] {
         switch filter {
         case .all:
-            return (isVisible(.allSongs) ? [.songs] : []) + (isVisible(.likedSongs) ? [.liked] : []) + [.folders] + playlists + albums
+            return (isVisible(.allSongs) ? [.songs] : []) + (isVisible(.likedSongs) ? [.liked] : []) + [.folders] + playlists + (isVisible(.albums) ? albums : [])
         case .playlists:
             return (isVisible(.likedSongs) ? [.liked] : []) + playlists
         case .albums:
@@ -1159,6 +1185,7 @@ final class TrackSortCache {
 
 enum TrackSortOption: String, CaseIterable {
     case playlistOrder
+    case trackNumber
     case dateNewest
     case dateOldest
     case nameAZ
@@ -1171,6 +1198,7 @@ enum TrackSortOption: String, CaseIterable {
     var localizedString: String {
         switch self {
         case .playlistOrder: return Localized.sortManualOrder
+        case .trackNumber: return "По номеру трека"
         case .dateNewest: return Localized.sortDateNewest
         case .dateOldest: return Localized.sortDateOldest
         case .nameAZ: return Localized.sortNameAZ
@@ -1180,6 +1208,16 @@ enum TrackSortOption: String, CaseIterable {
         case .sizeLargest: return Localized.sortSizeLargest
         case .sizeSmallest: return Localized.sortSizeSmallest
         }
+    }
+
+    static func compareByTrackNumber(_ lhs: Track, _ rhs: Track) -> Bool {
+        let lhsDisc = lhs.discNo ?? 1
+        let rhsDisc = rhs.discNo ?? 1
+        if lhsDisc != rhsDisc { return lhsDisc < rhsDisc }
+        let lhsTrack = lhs.trackNo ?? Int.max
+        let rhsTrack = rhs.trackNo ?? Int.max
+        if lhsTrack != rhsTrack { return lhsTrack < rhsTrack }
+        return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
     }
 }
 
@@ -1208,13 +1246,15 @@ struct TrackListView: View {
     @State private var searchIndex = TrackSearchIndex()
     @State private var sortCache = TrackSortCache()
 
-    init(tracks: [Track], playlist: Playlist? = nil, isEditMode: Bool = false, listIdentifier: String? = nil, isLikedSongsScreen: Bool = false, showsShuffleButton: Bool = false) {
+    init(tracks: [Track], playlist: Playlist? = nil, isEditMode: Bool = false, listIdentifier: String? = nil, isLikedSongsScreen: Bool = false, showsShuffleButton: Bool = false, defaultSortOption: TrackSortOption? = nil) {
         self.tracks = tracks
         self.playlist = playlist
         self.isEditMode = isEditMode
         self.listIdentifier = listIdentifier
         self.isLikedSongsScreen = isLikedSongsScreen
         self.showsShuffleButton = showsShuffleButton
+        let resolvedDefault = defaultSortOption ?? (listIdentifier?.hasPrefix("album") == true ? .trackNumber : .dateNewest)
+        _sortOption = State(initialValue: resolvedDefault)
     }
 
     // Subscribed, not merely read: the list has to be rebuilt when the route
@@ -1259,6 +1299,7 @@ struct TrackListView: View {
     private func sorted(_ filteredTracks: [Track]) -> [Track] {
         switch sortOption {
         case .playlistOrder: return filteredTracks
+        case .trackNumber: return filteredTracks.sorted { TrackSortOption.compareByTrackNumber($0, $1) }
         case .dateNewest: return filteredTracks.sorted { ($0.id ?? 0) > ($1.id ?? 0) }
         case .dateOldest: return filteredTracks.sorted { ($0.id ?? 0) < ($1.id ?? 0) }
         case .nameAZ: return filteredTracks.sorted { $0.title.lowercased() < $1.title.lowercased() }
@@ -1542,7 +1583,7 @@ struct TrackListContentView: View {
     @State private var artistNameCache: [Int64: String] = [:]
     @State private var artistDisplayNameCache: [String: String] = [:]
     private let pageSize = 50
-    private let largeQueueCap = 5000
+    private let largeQueueCap = 500
 
     private var displayedTracks: [Track] {
         Array(tracks.prefix(displayLimit))
@@ -2710,7 +2751,7 @@ struct MusicFilePicker: UIViewControllerRepresentable {
     /// (`UTImportedTypeDeclarations`) as conforming to `public.audio`; naming
     /// them here too keeps the picker working even where a provider hands back
     /// the dynamic type anyway.
-    private static let audioContentTypes: [UTType] = {
+    static let audioContentTypes: [UTType] = {
         var types: [UTType] = [.audio, .mp3, .wav, .mpeg4Audio, .aiff]
         for identifier in [
             "org.xiph.flac", "org.xiph.opus", "org.xiph.ogg",

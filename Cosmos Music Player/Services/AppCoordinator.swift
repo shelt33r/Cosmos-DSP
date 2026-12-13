@@ -899,6 +899,7 @@ class AppCoordinator: ObservableObject {
     }
 
     private func updateWidgetPlaylists(playlists: [Playlist]) async {
+        return
         guard let containerURL = Optional(AppPaths.sharedContainerURL) else {
             print("⚠️ Widget: Failed to get shared container URL")
             return

@@ -27,12 +27,14 @@ struct SettingsView: View {
 
     private func deleteExistingFolderPlaylists() {
         do {
-            let folderPlaylists = try DatabaseManager.shared.getAllFolderPlaylists()
+            let allPlaylists = try DatabaseManager.shared.getAllPlaylists()
+            let folderPlaylists = allPlaylists.filter { $0.isFolderSynced || $0.folderPath != nil }
             for playlist in folderPlaylists {
                 if let id = playlist.id {
                     try DatabaseManager.shared.deletePlaylist(playlistId: id)
                 }
             }
+            NotificationCenter.default.post(name: NSNotification.Name("LibraryNeedsRefresh"), object: nil)
             print("🗑️ Deleted \(folderPlaylists.count) folder playlist(s) after disabling auto-creation")
         } catch {
             print("❌ Failed to delete folder playlists: \(error)")

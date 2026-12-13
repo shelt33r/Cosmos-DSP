@@ -9,6 +9,68 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+// MARK: - Local Folder Copy Import (No Entitlements / GBox Safe)
+
+@MainActor
+enum LocalFolderImporter {
+    /// Copies a user-picked folder recursively into `AppPaths.documentsURL` while
+    /// security-scoped access is open, then triggers a local library sync.
+    static func copyFolderIntoDocuments(_ folderURL: URL) async -> Result<String, Error> {
+        let access = folderURL.startAccessingSecurityScopedResource()
+        defer {
+            if access {
+                folderURL.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        do {
+            let folderName = try copyDirectorySync(from: folderURL)
+            await AppCoordinator.shared.manualSync()
+            return .success(folderName)
+        } catch {
+            print("❌ Failed to copy folder \(folderURL.lastPathComponent) into Documents: \(error)")
+            return .failure(error)
+        }
+    }
+
+    private static func copyDirectorySync(from folderURL: URL) throws -> String {
+        let fm = FileManager.default
+        let documentsURL = AppPaths.documentsURL
+        try fm.createDirectory(at: documentsURL, withIntermediateDirectories: true)
+
+        let destinationRoot = documentsURL.appendingPathComponent(folderURL.lastPathComponent, isDirectory: true)
+        let resolvedSource = folderURL.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedDest = destinationRoot.standardizedFileURL.resolvingSymlinksInPath()
+
+        if resolvedSource.path != resolvedDest.path {
+            try fm.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
+            let keys: [URLResourceKey] = [.isDirectoryKey]
+            if let enumerator = fm.enumerator(at: folderURL, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) {
+                for case let itemURL as URL in enumerator {
+                    let itemResolved = itemURL.standardizedFileURL.resolvingSymlinksInPath()
+                    let basePath = resolvedSource.path.hasSuffix("/") ? resolvedSource.path : resolvedSource.path + "/"
+                    guard itemResolved.path.hasPrefix(basePath) else { continue }
+                    let relativePath = String(itemResolved.path.dropFirst(basePath.count))
+                    let targetURL = destinationRoot.appendingPathComponent(relativePath)
+
+                    let resourceValues = try itemURL.resourceValues(forKeys: [.isDirectoryKey])
+                    if resourceValues.isDirectory == true {
+                        try fm.createDirectory(at: targetURL, withIntermediateDirectories: true)
+                    } else {
+                        try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        if fm.fileExists(atPath: targetURL.path) {
+                            try fm.removeItem(at: targetURL)
+                        }
+                        try fm.copyItem(at: itemURL, to: targetURL)
+                    }
+                }
+            }
+        }
+
+        return folderURL.lastPathComponent
+    }
+}
+
 // MARK: - Linking
 
 /// Links, reconnects and removes music folders on behalf of the UI.
@@ -234,6 +296,7 @@ struct MusicFoldersView: View {
     @State private var needsReconnect: Set<UUID> = []
     @State private var songCounts: [UUID: Int] = [:]
     @State private var pickerMode: PickerMode?
+    @State private var showFolderPicker = false
     @State private var pendingRemoval: LinkedFolder?
     @State private var outcome: LinkedFolderImporter.Outcome?
     @ObservedObject private var theme = ThemeStore.shared
@@ -269,7 +332,7 @@ struct MusicFoldersView: View {
                 }
 
                 Button {
-                    pickerMode = .add
+                    showFolderPicker = true
                 } label: {
                     Label(Localized.addFolder, systemImage: "folder.badge.plus")
                 }
@@ -279,13 +342,29 @@ struct MusicFoldersView: View {
         }
         .navigationTitle(Localized.musicFolders)
         .navigationBarTitleDisplayMode(.inline)
+        .fileImporter(
+            isPresented: $showFolderPicker,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let folderURL = urls.first else { return }
+                Task {
+                    _ = await LocalFolderImporter.copyFolderIntoDocuments(folderURL)
+                    reload()
+                }
+            case .failure(let error):
+                print("❌ MusicFoldersView folder importer error: \(error.localizedDescription)")
+            }
+        }
         .sheet(item: $pickerMode) { mode in
             MusicFolderPicker { url in
                 Task {
                     switch mode {
                     case .add:
-                        let result = await LinkedFolderImporter.link(url)
-                        if case .added = result { reload() } else { outcome = result }
+                        _ = await LocalFolderImporter.copyFolderIntoDocuments(url)
+                        reload()
                     case .reconnect(let folder):
                         let result = await LinkedFolderImporter.reconnect(folder, to: url)
                         outcome = result
@@ -466,7 +545,15 @@ enum FolderBrowser {
 
         var contents = Contents()
         contents.songs = direct
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .sorted { lhs, rhs in
+                let lhsDisc = lhs.track.discNo ?? 1
+                let rhsDisc = rhs.track.discNo ?? 1
+                if lhsDisc != rhsDisc { return lhsDisc < rhsDisc }
+                let lhsTrack = lhs.track.trackNo ?? Int.max
+                let rhsTrack = rhs.track.trackNo ?? Int.max
+                if lhsTrack != rhsTrack { return lhsTrack < rhsTrack }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
             .map(\.track)
         contents.allSongs = contents.songs
 

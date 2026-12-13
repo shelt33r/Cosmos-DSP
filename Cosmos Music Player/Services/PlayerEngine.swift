@@ -156,7 +156,7 @@ class PlayerEngine: NSObject, ObservableObject {
     @Published var playbackErrorMessage: String?
 
     private var originalQueue: [String] = []
-    private let maxPersistedQueueSize = 2000
+    private let maxPersistedQueueSize = 500
 
     // Generation token to prevent stale completion handlers from firing
     private var scheduleGeneration: UInt64 = 0
@@ -2004,6 +2004,9 @@ class PlayerEngine: NSObject, ObservableObject {
     /// thread - and it did the whole thing again on every pause and resume of
     /// the track already being displayed.
     func updateWidgetData() {
+        // Widget extension is disabled in sideloaded builds; skip JPEG artwork
+        // compression and shared-container writes on every play/pause/skip.
+        return
         // Stamped here, on the main actor, because this is the only place the
         // order of these updates is real. Cancelling `widgetUpdateTask` cannot
         // stop a detached save that has already begun executing - a detached
@@ -4637,14 +4640,14 @@ class PlayerEngine: NSObject, ObservableObject {
 
         // Start a timer that works in background
         backgroundCheckTimer?.invalidate()
-        backgroundCheckTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        backgroundCheckTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 await self?.checkIfTrackEnded()
             }
         }
         // Background wake-ups are what screen-off battery is made of; let
         // iOS batch this one with the audio session's own.
-        backgroundCheckTimer?.tolerance = 0.1
+        backgroundCheckTimer?.tolerance = 0.25
     }
 
     private func endBackgroundMonitoring() {
@@ -5732,6 +5735,7 @@ class PlayerEngine: NSObject, ObservableObject {
         stopPlaybackTimer()
         sfbAudioManager.setBackgroundPolling(true)
         dspSuspendForBackground()
+        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.050)
         print("⏸️ Suspended UI timers for background")
     }
 
@@ -5743,6 +5747,7 @@ class PlayerEngine: NSObject, ObservableObject {
             startPlaybackTimer()
         }
         dspResumeForForeground()
+        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.023)
         print("▶️ Resumed UI timers for foreground")
     }
 
@@ -5911,7 +5916,7 @@ class PlayerEngine: NSObject, ObservableObject {
                     // Render before handing the image to MediaRemote. A custom
                     // request handler may be invoked on MediaRemote's private
                     // queue, where an actor-inherited Swift closure traps.
-                    let targetSize = CGSize(width: 1024, height: 1024)
+                    let targetSize = CGSize(width: 512, height: 512)
                     let artworkImage = self.resizeImage(processedImage, to: targetSize)
                     let artwork = self.makeMediaItemArtwork(from: artworkImage)
 

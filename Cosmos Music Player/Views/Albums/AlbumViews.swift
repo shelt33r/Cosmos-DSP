@@ -274,15 +274,17 @@ struct AlbumDetailScreen: View {
 
     private var filteredAlbumTracks: [Track] {
         // Filter out incompatible formats when connected to CarPlay
+        let baseTracks: [Track]
         if carPlayState.isConnected {
-            return albumTracks.filter { track in
+            baseTracks = albumTracks.filter { track in
                 let ext = URL(fileURLWithPath: track.path).pathExtension.lowercased()
                 let incompatibleFormats = ["ogg", "oga", "opus", "dsf", "dff"]
                 return !incompatibleFormats.contains(ext)
             }
         } else {
-            return albumTracks
+            baseTracks = albumTracks
         }
+        return baseTracks.sorted { TrackSortOption.compareByTrackNumber($0, $1) }
     }
 
     private var groupedByDisc: [(discNumber: Int, tracks: [Track])] {
