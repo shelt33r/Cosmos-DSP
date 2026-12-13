@@ -577,14 +577,10 @@ private struct FoldableDisplayDetector: ViewModifier {
     /// down the right side and sat on top of the settings button. A camera
     /// centred at the top (the Dynamic Island) is not counted: the safe area
     /// already handles that.
-    @available(iOS 27.1, *)
     nonisolated private static func trailingOcclusion(in proxy: GeometryProxy) -> CGFloat {
+        // reservedRegions API is iOS 27.1+ only; use safeAreaInsets for iOS 18.5+
         let width = proxy.size.width
-        let regions = proxy.reservedRegions(kind: .occlusion, layoutDirectionBehavior: .fixed)
-        var inset: CGFloat = 0
-        for region in regions where region.frame.minX > width * 0.7 && region.frame.minY < proxy.size.height * 0.3 {
-            inset = max(inset, width - region.frame.minX + region.margins.leading)
-        }
+        let inset = proxy.safeAreaInsets.leading
         return min(inset, width * 0.2)
     }
 }
