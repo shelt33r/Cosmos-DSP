@@ -13,61 +13,94 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum LocalFolderImporter {
-    /// Copies a user-picked folder recursively into `AppPaths.documentsURL` while
-    /// security-scoped access is open, then triggers a local library sync.
-    static func copyFolderIntoDocuments(_ folderURL: URL) async -> Result<String, Error> {
-        let access = folderURL.startAccessingSecurityScopedResource()
+    private static let audioExtensions: Set<String> = [
+        "flac", "mp3", "wav", "m4a", "aac", "opus", "ogg", "oga", "dsf", "dff"
+    ]
+
+    /// Copies all audio files from `folderURL` recursively into `AppPaths.documentsURL`
+    /// while security-scoped access is open (coordinating reads via `NSFileCoordinator`),
+    /// runs `AppCoordinator.shared.manualSync()`, and returns the count of copied files.
+    static func importFolder(_ folderURL: URL) async -> Int {
+        let hasAccess = folderURL.startAccessingSecurityScopedResource()
         defer {
-            if access {
+            if hasAccess {
                 folderURL.stopAccessingSecurityScopedResource()
             }
         }
 
-        do {
-            let folderName = try copyDirectorySync(from: folderURL)
-            await AppCoordinator.shared.manualSync()
-            return .success(folderName)
-        } catch {
-            print("❌ Failed to copy folder \(folderURL.lastPathComponent) into Documents: \(error)")
-            return .failure(error)
-        }
+        let copiedCount = copyAudioFilesSync(from: folderURL)
+        await AppCoordinator.shared.manualSync()
+        return copiedCount
     }
 
-    private static func copyDirectorySync(from folderURL: URL) throws -> String {
+    private static func copyAudioFilesSync(from folderURL: URL) -> Int {
         let fm = FileManager.default
         let documentsURL = AppPaths.documentsURL
-        try fm.createDirectory(at: documentsURL, withIntermediateDirectories: true)
+        let destRoot = documentsURL.appendingPathComponent(folderURL.lastPathComponent, isDirectory: true)
 
-        let destinationRoot = documentsURL.appendingPathComponent(folderURL.lastPathComponent, isDirectory: true)
+        do {
+            try fm.createDirectory(at: documentsURL, withIntermediateDirectories: true)
+            try fm.createDirectory(at: destRoot, withIntermediateDirectories: true)
+        } catch {
+            print("❌ Failed to create destination directory \(destRoot.path): \(error)")
+            return 0
+        }
+
         let resolvedSource = folderURL.standardizedFileURL.resolvingSymlinksInPath()
-        let resolvedDest = destinationRoot.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedDest = destRoot.standardizedFileURL.resolvingSymlinksInPath()
+        let basePath = resolvedSource.path.hasSuffix("/") ? resolvedSource.path : resolvedSource.path + "/"
 
-        if resolvedSource.path != resolvedDest.path {
-            try fm.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
-            let keys: [URLResourceKey] = [.isDirectoryKey]
-            if let enumerator = fm.enumerator(at: folderURL, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) {
-                for case let itemURL as URL in enumerator {
-                    let itemResolved = itemURL.standardizedFileURL.resolvingSymlinksInPath()
-                    let basePath = resolvedSource.path.hasSuffix("/") ? resolvedSource.path : resolvedSource.path + "/"
-                    guard itemResolved.path.hasPrefix(basePath) else { continue }
-                    let relativePath = String(itemResolved.path.dropFirst(basePath.count))
-                    let targetURL = destinationRoot.appendingPathComponent(relativePath)
+        var copiedCount = 0
+        let keys: [URLResourceKey] = [.isRegularFileKey]
+        guard let enumerator = fm.enumerator(
+            at: folderURL,
+            includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
 
-                    let resourceValues = try itemURL.resourceValues(forKeys: [.isDirectoryKey])
-                    if resourceValues.isDirectory == true {
-                        try fm.createDirectory(at: targetURL, withIntermediateDirectories: true)
-                    } else {
-                        try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        if fm.fileExists(atPath: targetURL.path) {
-                            try fm.removeItem(at: targetURL)
-                        }
-                        try fm.copyItem(at: itemURL, to: targetURL)
+        for case let fileURL as URL in enumerator {
+            let isRegularFile = (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) ?? false
+            guard isRegularFile else { continue }
+            guard audioExtensions.contains(fileURL.pathExtension.lowercased()) else { continue }
+
+            let fileResolved = fileURL.standardizedFileURL.resolvingSymlinksInPath()
+            guard fileResolved.path.hasPrefix(basePath) else { continue }
+            let relativePath = String(fileResolved.path.dropFirst(basePath.count))
+            let targetURL = destRoot.appendingPathComponent(relativePath)
+
+            if resolvedSource.path == resolvedDest.path {
+                copiedCount += 1
+                continue
+            }
+
+            var coordError: NSError?
+            var copyError: Error?
+            NSFileCoordinator().coordinate(
+                readingItemAt: fileURL,
+                options: .withoutChanges,
+                error: &coordError
+            ) { readableURL in
+                do {
+                    try fm.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if fm.fileExists(atPath: targetURL.path) {
+                        try fm.removeItem(at: targetURL)
                     }
+                    try fm.copyItem(at: readableURL, to: targetURL)
+                } catch {
+                    copyError = error
                 }
+            }
+
+            if let error = coordError ?? copyError {
+                print("⚠️ Failed to copy \(fileURL.lastPathComponent): \(error)")
+            } else {
+                copiedCount += 1
             }
         }
 
-        return folderURL.lastPathComponent
+        return copiedCount
     }
 }
 
@@ -351,7 +384,10 @@ struct MusicFoldersView: View {
             case .success(let urls):
                 guard let folderURL = urls.first else { return }
                 Task {
-                    _ = await LocalFolderImporter.copyFolderIntoDocuments(folderURL)
+                    let count = await LocalFolderImporter.importFolder(folderURL)
+                    if count == 0 {
+                        outcome = .failed
+                    }
                     reload()
                 }
             case .failure(let error):
@@ -363,7 +399,10 @@ struct MusicFoldersView: View {
                 Task {
                     switch mode {
                     case .add:
-                        _ = await LocalFolderImporter.copyFolderIntoDocuments(url)
+                        let count = await LocalFolderImporter.importFolder(url)
+                        if count == 0 {
+                            outcome = .failed
+                        }
                         reload()
                     case .reconnect(let folder):
                         let result = await LinkedFolderImporter.reconnect(folder, to: url)

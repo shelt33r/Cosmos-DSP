@@ -3,7 +3,7 @@
 //  Cosmos Music Player
 //
 //  UI controls for the native AVAudioEngine DSP chain:
-//  - Playback rate & Vinyl Mode (AVAudioUnitTimePitch)
+//  - Clean Varispeed resampling (Speed + Pitch, 0.01 step)
 //  - Audio Damage RoughRider3 AUv3 compressor & native AUv3 UI sheet
 //  - Anti-Clip Peak Limiter (-0.5 dB)
 //
@@ -22,20 +22,7 @@ struct DSPControlView: View {
         Binding(
             get: { dsp.currentRate },
             set: { newRate in
-                dsp.setPlaybackRate(newRate, pitchLocked: dsp.isPitchLocked)
-                dsp.updateZeroCPUBypass()
-            }
-        )
-    }
-
-    /// Vinyl Mode ON == pitch shifts with rate (`pitchLock == false`).
-    /// Vinyl Mode OFF == pitch stays locked (`pitchLock == true`).
-    private var vinylModeBinding: Binding<Bool> {
-        Binding(
-            get: { !dsp.isPitchLocked },
-            set: { vinylEnabled in
-                dsp.setPlaybackRate(dsp.currentRate, pitchLocked: !vinylEnabled)
-                dsp.updateZeroCPUBypass()
+                dsp.setPlaybackRate(newRate)
             }
         )
     }
@@ -67,9 +54,9 @@ struct DSPControlView: View {
 
     var body: some View {
         Form {
-            // MARK: - Playback Rate
+            // MARK: - Playback Rate (Varispeed)
             Section {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Скорость")
                         Spacer()
@@ -77,22 +64,36 @@ struct DSPControlView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    Slider(value: rateBinding, in: 0.5...2.0, step: 0.05)
-                }
 
-                Toggle("Vinyl Mode", isOn: vinylModeBinding)
+                    HStack(spacing: 10) {
+                        Button("-0.01") {
+                            dsp.setPlaybackRate(dsp.currentRate - 0.01)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(dsp.currentRate <= 0.501)
+
+                        Slider(value: rateBinding, in: 0.50...2.00, step: 0.01)
+
+                        Button("+0.01") {
+                            dsp.setPlaybackRate(dsp.currentRate + 0.01)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(dsp.currentRate >= 1.999)
+                    }
+                }
 
                 Button {
                     dsp.resetPlaybackRate()
-                    dsp.updateZeroCPUBypass()
                 } label: {
                     Label("Сбросить 1.0x", systemImage: "arrow.counterclockwise")
                 }
-                .disabled(abs(dsp.currentRate - 1.0) < 0.001 && dsp.isPitchLocked)
+                .disabled(abs(dsp.currentRate - 1.0) < 0.001)
             } header: {
                 Text("Скорость воспроизведения")
             } footer: {
-                Text("В режиме Vinyl Mode высота тона изменяется пропорционально скорости воспроизведения.")
+                Text("Чистый ресемплинг (Speed + Pitch)")
             }
 
             // MARK: - Audio Damage RoughRider3 (AUv3)

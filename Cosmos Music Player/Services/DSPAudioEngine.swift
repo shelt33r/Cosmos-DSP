@@ -2,7 +2,7 @@
 //  Cosmos Music Player
 //
 //  Modernized audio engine with AVAudioEngine DSP chain:
-//  - AVAudioUnitTimePitch for rate shifting with pitch lock
+//  - AVAudioUnitVarispeed for clean resampling (Speed + Pitch, 0.01 step)
 //  - AUv3 RoughRider3 integration
 //  - AUPeakLimiter for anti-clip protection
 //  - Zero-CPU Bypass optimization
@@ -111,7 +111,7 @@ final class DSPAudioEngineManager: ObservableObject {
     // AVAudioEngine components
     private let audioEngine = AVAudioEngine()
     private var playerNode: AVAudioPlayerNode!
-    private var timePitchNode: AVAudioUnitTimePitch!
+    private var varispeedNode: AVAudioUnitVarispeed?
     private var roughRiderNode: AVAudioUnit?
     private var peakLimiterNode: AVAudioUnitEffect?
     private var mixerNode: AVAudioMixerNode!
@@ -146,12 +146,12 @@ final class DSPAudioEngineManager: ObservableObject {
         playerNode = AVAudioPlayerNode()
         audioEngine.attach(playerNode)
 
-        // Create and configure AVAudioUnitTimePitch for rate shifting
-        timePitchNode = AVAudioUnitTimePitch()
-        timePitchNode.bypass = true
-        timePitchNode.rate = 1.0
-        timePitchNode.pitch = 0.0  // 0.0 cents = normal pitch
-        audioEngine.attach(timePitchNode)
+        // Create and configure AVAudioUnitVarispeed for clean resampling
+        let node = AVAudioUnitVarispeed()
+        node.bypass = true
+        node.rate = 1.0
+        audioEngine.attach(node)
+        varispeedNode = node
 
         // Create mixer node
         mixerNode = AVAudioMixerNode()
@@ -172,7 +172,7 @@ final class DSPAudioEngineManager: ObservableObject {
         await configureRoughRider()
 
         // Connect the audio graph:
-        // player -> timePitch -> [RoughRider] -> EQ -> mixer -> limiter -> mainMixer -> output
+        // player -> varispeed -> [RoughRider] -> EQ -> mixer -> limiter -> mainMixer -> output
         connectAudioGraph()
 
         // Set preferred IO buffer duration for battery savings
@@ -212,11 +212,11 @@ final class DSPAudioEngineManager: ObservableObject {
     // MARK: - External AVAudioEngine Integration (PlayerEngine)
 
     /// Exposed active DSP nodes for embedding directly inside PlayerEngine's audio graph.
-    var activeTimePitchNode: AVAudioUnitTimePitch? { timePitchNode }
+    var activeVarispeedNode: AVAudioUnitVarispeed? { varispeedNode }
     var activeRoughRiderNode: AVAudioUnit? { roughRiderNode }
     var activePeakLimiterNode: AVAudioUnitEffect? { peakLimiterNode }
 
-    /// Synchronously prepares and attaches `timePitchNode` and `peakLimiterNode`
+    /// Synchronously prepares and attaches `varispeedNode` and `peakLimiterNode`
     /// onto an external `AVAudioEngine` (e.g. `PlayerEngine.audioEngine`) and
     /// applies persisted `DSPSettings`. Safe to call multiple times or after
     /// `PlayerEngine` replaces its `AVAudioEngine` instance.
@@ -224,14 +224,13 @@ final class DSPAudioEngineManager: ObservableObject {
         activeExternalEngine = engine
         activeExternalMixerNode = mixer
 
-        // TimePitch node
-        if timePitchNode == nil || timePitchNode.engine !== engine {
-            let newNode = AVAudioUnitTimePitch()
+        // Varispeed node (clean resampling)
+        if varispeedNode == nil || varispeedNode?.engine !== engine {
+            let newNode = AVAudioUnitVarispeed()
             newNode.rate = 1.0
-            newNode.pitch = 0.0
             newNode.bypass = true
             engine.attach(newNode)
-            timePitchNode = newNode
+            varispeedNode = newNode
         }
 
         // Peak Limiter (-0.5 dB ceiling)
@@ -281,10 +280,10 @@ final class DSPAudioEngineManager: ObservableObject {
         return true
     }
 
-    /// Applies all saved settings (`playbackRate`, `pitchLock`, `roughRiderBypass`,
+    /// Applies all saved settings (`playbackRate`, `roughRiderBypass`,
     /// `roughRiderOutputLevel`, `antiClipEnabled`) to the currently active nodes.
     func applyAllSettings() {
-        setPlaybackRate(dspSettings.playbackRate, pitchLocked: dspSettings.pitchLock)
+        setPlaybackRate(dspSettings.playbackRate)
         setRoughRiderBypass(dspSettings.roughRiderBypass)
         setRoughRiderOutputLevel(dspSettings.roughRiderOutputLevel)
         setAntiClipEnabled(dspSettings.antiClipEnabled)
@@ -447,21 +446,29 @@ final class DSPAudioEngineManager: ObservableObject {
     // MARK: - Connect Audio Graph
 
     private func connectAudioGraph() {
-        // Connect: playerNode -> timePitchNode -> [roughRiderNode] -> eqNode
+        // Connect: playerNode -> varispeedNode -> [roughRiderNode] -> eqNode
         // -> mixerNode -> peakLimiterNode -> mainMixerNode -> outputNode
 
-        // Connect player to timePitch
-        audioEngine.connect(playerNode, to: timePitchNode, format: nil)
+        var upstream: AVAudioNode = playerNode
+        if let varispeed = varispeedNode {
+            audioEngine.connect(upstream, to: varispeed, format: nil)
+            upstream = varispeed
+        }
 
-        // Effect input: the timePitch output feeds RoughRider when present,
-        // the EQ otherwise.
+        // Effect input: upstream feeds RoughRider when present, EQ otherwise.
         let effectInput: AVAudioNode
         if let roughRider = roughRiderNode {
-            audioEngine.connect(timePitchNode, to: roughRider, format: nil)
+            audioEngine.connect(upstream, to: roughRider, format: nil)
             effectInput = roughRider
-            print("✅ Connected timePitch -> RoughRider3")
+            print("✅ Connected varispeed -> RoughRider3")
         } else {
-            effectInput = eqNode ?? mixerNode
+            if let eqNode = eqNode {
+                audioEngine.connect(upstream, to: eqNode, format: nil)
+                effectInput = eqNode
+            } else {
+                audioEngine.connect(upstream, to: mixerNode, format: nil)
+                effectInput = mixerNode
+            }
         }
 
         // Connect the effect chain into the mixer
@@ -485,7 +492,7 @@ final class DSPAudioEngineManager: ObservableObject {
         // Connect main mixer to output
         audioEngine.connect(audioEngine.mainMixerNode, to: audioEngine.outputNode, format: nil)
 
-        print("✅ Audio graph connected: player -> timePitch -> [RoughRider] -> EQ -> mixer -> limiter -> mainMixer -> output")
+        print("✅ Audio graph connected: player -> varispeed -> [RoughRider] -> EQ -> mixer -> limiter -> mainMixer -> output")
     }
 
     // MARK: - Set IO Buffer Duration (Battery Optimization)
@@ -517,33 +524,30 @@ final class DSPAudioEngineManager: ObservableObject {
         print("⏹️ DSP Audio Engine stopped")
     }
 
-    // MARK: - Playback Rate Shift
+    // MARK: - Playback Rate Shift (Clean Varispeed Resampling)
 
-    func setPlaybackRate(_ rate: Double, pitchLocked: Bool = false) {
-        // Clamp rate to 0.5x - 2.0x
-        let clampedRate = min(max(rate, 0.5), 2.0)
+    func setPlaybackRate(_ rate: Double) {
+        // Clamp rate to 0.50x - 2.00x with 0.01 step precision
+        let clampedRate = (min(max(rate, 0.50), 2.00) * 100.0).rounded() / 100.0
         currentRate = clampedRate
+        dspSettings.playbackRate = clampedRate
 
-        if let timePitch = timePitchNode {
-            timePitch.rate = Float(clampedRate)
-            // Pitch in cents: 0.0 cents = no pitch change
-            // Vinyl mode: pitch shift = 1200 * log2(rate) cents
-            // When pitchLocked = true: keep pitch at 0 cents (no shift)
-            // When pitchLocked = false: shift pitch proportionally to rate change
-            let pitchInCents: Float = pitchLocked ? 0.0 : Float(1200.0 * log2(clampedRate))
-            timePitchNode.pitch = pitchInCents
+        if let varispeed = varispeedNode {
+            if abs(clampedRate - 1.0) < 0.001 {
+                varispeed.rate = 1.0
+                varispeed.bypass = true
+            } else {
+                varispeed.bypass = false
+                varispeed.rate = Float(clampedRate)
+            }
         }
 
-        dspSettings.playbackRate = clampedRate
-        dspSettings.pitchLock = pitchLocked
-        isPitchLocked = pitchLocked
-
-        print("▶️ Playback rate set to \(clampedRate)x (pitch lock: \(pitchLocked))")
+        print("▶️ Playback rate set to \(String(format: "%.2fx", clampedRate)) (Varispeed bypass: \(abs(clampedRate - 1.0) < 0.001))")
     }
 
     // Reset rate to 1.0x
     func resetPlaybackRate() {
-        setPlaybackRate(1.0, pitchLocked: true)
+        setPlaybackRate(1.0)
     }
 
     // MARK: - Zero-CPU Bypass Logic
@@ -552,16 +556,13 @@ final class DSPAudioEngineManager: ObservableObject {
         // 1. Check EQ bands
         checkEQZeroCPUBypass()
 
-        // 2. Check timePitch node: if rate is 1.0x and pitch is within 1 cent,
-        //    set bypass. Using 1.0 cent threshold instead of exact match for stability.
-        if let timePitch = timePitchNode {
-            let rateIsOne = abs(timePitch.rate - 1.0) < 0.01
-            let pitchIsNormal = abs(timePitch.pitch) < 1.0
-
-            if rateIsOne && pitchIsNormal {
-                timePitch.bypass = true
+        // 2. Check Varispeed node: bypass cleanly at 1.00x for zero CPU & bit-perfect path.
+        if let varispeed = varispeedNode {
+            if abs(currentRate - 1.0) < 0.001 {
+                varispeed.rate = 1.0
+                varispeed.bypass = true
             } else {
-                timePitch.bypass = false
+                varispeed.bypass = false
             }
         }
     }

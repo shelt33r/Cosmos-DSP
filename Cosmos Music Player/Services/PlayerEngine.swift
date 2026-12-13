@@ -156,7 +156,7 @@ class PlayerEngine: NSObject, ObservableObject {
     @Published var playbackErrorMessage: String?
 
     private var originalQueue: [String] = []
-    private let maxPersistedQueueSize = 500
+    private let maxPersistedQueueSize = 300
 
     // Generation token to prevent stale completion handlers from firing
     private var scheduleGeneration: UInt64 = 0
@@ -720,9 +720,9 @@ class PlayerEngine: NSObject, ObservableObject {
 
         var upstreamNode: AVAudioNode = playerNode
 
-        if let timePitch = dspAudioEngine.activeTimePitchNode, timePitch.engine === audioEngine {
-            audioEngine.connect(upstreamNode, to: timePitch, format: format)
-            upstreamNode = timePitch
+        if let varispeed = dspAudioEngine.activeVarispeedNode, varispeed.engine === audioEngine {
+            audioEngine.connect(upstreamNode, to: varispeed, format: format)
+            upstreamNode = varispeed
         }
 
         if let roughRider = dspAudioEngine.activeRoughRiderNode, roughRider.engine === audioEngine {
@@ -774,11 +774,11 @@ class PlayerEngine: NSObject, ObservableObject {
         if let roughRider = dspAudioEngine.activeRoughRiderNode, roughRider.engine === audioEngine {
             audioEngine.disconnectNodeInput(roughRider)
         }
-        if let timePitch = dspAudioEngine.activeTimePitchNode, timePitch.engine === audioEngine {
-            audioEngine.disconnectNodeInput(timePitch)
+        if let varispeed = dspAudioEngine.activeVarispeedNode, varispeed.engine === audioEngine {
+            audioEngine.disconnectNodeInput(varispeed)
         }
         audioEngine.disconnectNodeInput(playerNode)
-        // Reconnect: playerNode -> timePitch -> [RoughRider3] -> EQ -> mainMixerNode -> peakLimiter -> outputNode
+        // Reconnect: playerNode -> varispeed -> [RoughRider3] -> EQ -> mainMixerNode -> peakLimiter -> outputNode
         connectDSPChain(format: format)
         audioEngine.prepare()
         // Stamped before the restart below, so the notification that restart
@@ -952,7 +952,7 @@ class PlayerEngine: NSObject, ObservableObject {
         audioEngine.attach(playerNode)
         // Set up EQ manager with the audio engine
         eqManager.setAudioEngine(audioEngine)
-        // Connect: playerNode -> timePitch -> [RoughRider3] -> EQ -> mainMixerNode -> peakLimiter (-0.5 dB) -> outputNode
+        // Connect: playerNode -> varispeed -> [RoughRider3] -> EQ -> mainMixerNode -> peakLimiter (-0.5 dB) -> outputNode
         connectDSPChain(format: format)
         // Every engine this class builds - a route recovery, a CarPlay
         // takeover, a media-services reset - comes with a fresh mixer at

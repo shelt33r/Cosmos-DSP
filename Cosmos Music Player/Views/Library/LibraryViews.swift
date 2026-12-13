@@ -236,12 +236,14 @@ struct LibraryView: View {
 
     private func importFolder(_ folderURL: URL) {
         Task {
-            let result = await LocalFolderImporter.copyFolderIntoDocuments(folderURL)
-            if case .success(let folderName) = result {
+            let count = await LocalFolderImporter.importFolder(folderURL)
+            if count > 0 {
                 syncToastIcon = "folder.fill.badge.plus"
                 syncToastColor = .green
-                syncToastMessage = folderName
+                syncToastMessage = Localized.importedSongCount(count)
                 presentToast()
+            } else {
+                folderOutcome = .failed
             }
         }
     }
