@@ -173,22 +173,9 @@ struct Cosmos_Music_PlayerApp: App {
             // that forces a route reconfiguration and can interrupt SFB audio.
             PlayerEngine.shared.resumeUITimersForForeground()
 
-            // Check for new shared files and refresh library
-            await LibraryIndexer.shared.copyFilesFromSharedContainer()
-
-            // Only auto-scan if it's been a long time since last scan
-            if !LibraryIndexer.shared.isIndexing {
-                let settings = DeleteSettings.load()
-                if shouldPerformAutoScan(
-                    lastScanDate: settings.lastLibraryScanDate,
-                    interval: settings.libraryScanInterval
-                ) {
-                    print("🔄 Foreground: Starting library scan (been a while since last scan)")
-                    LibraryIndexer.shared.start()
-                } else {
-                    print("⏭️ Foreground: Skipping auto-scan (use manual sync button)")
-                }
-            }
+            // Always sync the local Documents folder on return so folders copied
+            // manually via Files (On My iPhone -> CosmosDSP) appear immediately.
+            await AppCoordinator.shared.manualSync()
         }
     }
 
@@ -340,31 +327,37 @@ struct Cosmos_Music_PlayerApp: App {
             }
         }
 
-        // Opening in place grants temporary access. Save the bookmark before
-        // indexing so the row remains playable after this callback returns.
-        do {
-            await appCoordinator.databaseManager.waitForExternalBookmarkMigration()
-            let bookmarkData = try url.bookmarkData(
-                options: .minimalBookmark,
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            )
-            let stableId = try LibraryIndexer.shared.generateStableId(for: url)
-            try await ExternalBookmarkStore.shared.store(bookmarkData, for: stableId)
-        } catch {
-            // The immediate import can still succeed under the active scope;
-            // keep the same graceful fallback as the document picker.
-            print("⚠️ Could not persist bookmark for opened document: \(error)")
+        // Copy external/Inbox files into Documents so they remain readable
+        // across relaunches without external bookmark entitlements.
+        let documentsURL = AppPaths.documentsURL
+        let destinationURL = documentsURL.appendingPathComponent(url.lastPathComponent)
+        let resolvedSource = url.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedDest = destinationURL.standardizedFileURL.resolvingSymlinksInPath()
+
+        if resolvedSource.path != resolvedDest.path {
+            let fm = FileManager.default
+            do {
+                try fm.createDirectory(at: documentsURL, withIntermediateDirectories: true)
+                if fm.fileExists(atPath: destinationURL.path) {
+                    try fm.removeItem(at: destinationURL)
+                }
+                try fm.copyItem(at: url, to: destinationURL)
+                print("📥 Copied opened document into Documents: \(destinationURL.lastPathComponent)")
+            } catch {
+                print("❌ Failed to copy opened document into Documents: \(error)")
+                return
+            }
         }
 
         let imported = await LibraryIndexer.shared.processExternalFile(
-            url,
+            destinationURL,
             allowExcludedReimport: true
         )
+        NotificationCenter.default.post(name: NSNotification.Name("LibraryNeedsRefresh"), object: nil)
         if imported {
-            print("✅ Imported opened document: \(url.lastPathComponent)")
+            print("✅ Imported opened document: \(destinationURL.lastPathComponent)")
         } else {
-            print("ℹ️ Opened document was already present or could not be imported: \(url.lastPathComponent)")
+            print("ℹ️ Opened document was already present or could not be imported: \(destinationURL.lastPathComponent)")
         }
     }
 

@@ -41,8 +41,6 @@ struct LibraryView: View {
     @State private var syncToastColor = Color.green
     @State private var newTracksFoundCount = 0
     @State private var syncCompleted = false
-    @State private var showMusicPicker = false
-    @State private var showFolderPicker = false
     @State private var folderOutcome: LinkedFolderImporter.Outcome?
     @State private var filter: LibraryFilter = .all
     @AppStorage("cosmos.library.gridLayout.v2") private var usesGridOnPhone = false
@@ -373,38 +371,9 @@ struct LibraryView: View {
         .animation(.easeInOut(duration: 0.3), value: showSyncToast)
         .animation(.snappy(duration: 0.3), value: filter)
         .animation(.snappy(duration: 0.3), value: usesGrid)
-        .fileImporter(
-            isPresented: $showMusicPicker,
-            allowedContentTypes: MusicFilePicker.audioContentTypes,
-            allowsMultipleSelection: true
-        ) { result in
-            switch result {
-            case .success(let urls):
-                importMusicFiles(urls)
-            case .failure(let error):
-                print("❌ Music file importer error: \(error.localizedDescription)")
-            }
-        }
-        .background(
-            Color.clear
-                .fileImporter(
-                    isPresented: $showFolderPicker,
-                    allowedContentTypes: [.folder],
-                    allowsMultipleSelection: false
-                ) { result in
-                    switch result {
-                    case .success(let urls):
-                        if let folderURL = urls.first {
-                            importFolder(folderURL)
-                        }
-                    case .failure(let error):
-                        print("❌ Folder importer error: \(error.localizedDescription)")
-                    }
-                }
-        )
         .linkedFolderAlert($folderOutcome)
         .onChange(of: router.importRequest) { _, _ in
-            showMusicPicker = true
+            openAppFolderInFiles()
         }
         .onReceive(NotificationCenter.default.publisher(for: .cosmosSettingsDidChange)) { _ in
             settings = DeleteSettings.load()
@@ -494,19 +463,26 @@ struct LibraryView: View {
         }
     }
 
-    /// Add songs, a folder or an M3U playlist: the toolbar's "+" and, on
-    /// the phone, the "Add Music" row at the top of the list.
+    private func openAppFolderInFiles() {
+        let path = AppPaths.documentsURL.path
+        let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
+        if let url = URL(string: "shareddocuments://\(encoded)") {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    /// Open the app's folder in Files, refresh the library, or import an M3U playlist.
     @ViewBuilder
     private var addMenuItems: some View {
         Button {
-            showMusicPicker = true
+            openAppFolderInFiles()
         } label: {
-            Label(Localized.addSongsFiles, systemImage: "music.note")
+            Label("Открыть папку в «Файлах»", systemImage: "folder.badge.plus")
         }
         Button {
-            showFolderPicker = true
+            Task { await AppCoordinator.shared.manualSync() }
         } label: {
-            Label(Localized.addFolder, systemImage: "folder.badge.plus")
+            Label("Обновить медиатеку", systemImage: "arrow.clockwise")
         }
         PlaylistImportMenuButton()
     }
@@ -570,7 +546,7 @@ struct LibraryView: View {
             message: Localized.welcomeMessage,
             actionTitle: Localized.addSongs
         ) {
-            showMusicPicker = true
+            openAppFolderInFiles()
         }
     }
 

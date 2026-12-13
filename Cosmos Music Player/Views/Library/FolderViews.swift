@@ -329,7 +329,6 @@ struct MusicFoldersView: View {
     @State private var needsReconnect: Set<UUID> = []
     @State private var songCounts: [UUID: Int] = [:]
     @State private var pickerMode: PickerMode?
-    @State private var showFolderPicker = false
     @State private var pendingRemoval: LinkedFolder?
     @State private var outcome: LinkedFolderImporter.Outcome?
     @ObservedObject private var theme = ThemeStore.shared
@@ -365,9 +364,22 @@ struct MusicFoldersView: View {
                 }
 
                 Button {
-                    showFolderPicker = true
+                    let path = AppPaths.documentsURL.path
+                    let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
+                    if let url = URL(string: "shareddocuments://\(encoded)") {
+                        UIApplication.shared.open(url)
+                    }
                 } label: {
-                    Label(Localized.addFolder, systemImage: "folder.badge.plus")
+                    Label("Открыть папку в «Файлах»", systemImage: "folder.badge.plus")
+                }
+
+                Button {
+                    Task {
+                        await AppCoordinator.shared.manualSync()
+                        reload()
+                    }
+                } label: {
+                    Label("Обновить медиатеку", systemImage: "arrow.clockwise")
                 }
             } footer: {
                 Text(Localized.musicFoldersFooter)
@@ -375,25 +387,6 @@ struct MusicFoldersView: View {
         }
         .navigationTitle(Localized.musicFolders)
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(
-            isPresented: $showFolderPicker,
-            allowedContentTypes: [.folder],
-            allowsMultipleSelection: false
-        ) { result in
-            switch result {
-            case .success(let urls):
-                guard let folderURL = urls.first else { return }
-                Task {
-                    let count = await LocalFolderImporter.importFolder(folderURL)
-                    if count == 0 {
-                        outcome = .failed
-                    }
-                    reload()
-                }
-            case .failure(let error):
-                print("❌ MusicFoldersView folder importer error: \(error.localizedDescription)")
-            }
-        }
         .sheet(item: $pickerMode) { mode in
             MusicFolderPicker { url in
                 Task {
