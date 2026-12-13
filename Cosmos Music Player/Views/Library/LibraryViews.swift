@@ -41,6 +41,7 @@ struct LibraryView: View {
     @State private var syncToastColor = Color.green
     @State private var newTracksFoundCount = 0
     @State private var syncCompleted = false
+    @State private var showMusicPicker = false
     @State private var folderOutcome: LinkedFolderImporter.Outcome?
     @State private var filter: LibraryFilter = .all
     @AppStorage("cosmos.library.gridLayout.v2") private var usesGridOnPhone = false
@@ -224,10 +225,9 @@ struct LibraryView: View {
             }
 
             // Trigger library refresh to update UI
+            NotificationCenter.default.post(name: NSNotification.Name("LibraryNeedsRefresh"), object: nil)
             if let onManualSync {
                 _ = await onManualSync()
-            } else {
-                NotificationCenter.default.post(name: NSNotification.Name("LibraryNeedsRefresh"), object: nil)
             }
         }
     }
@@ -371,9 +371,21 @@ struct LibraryView: View {
         .animation(.easeInOut(duration: 0.3), value: showSyncToast)
         .animation(.snappy(duration: 0.3), value: filter)
         .animation(.snappy(duration: 0.3), value: usesGrid)
+        .fileImporter(
+            isPresented: $showMusicPicker,
+            allowedContentTypes: MusicFilePicker.audioContentTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
+                importMusicFiles(urls)
+            case .failure(let error):
+                print("❌ Music file importer error: \(error.localizedDescription)")
+            }
+        }
         .linkedFolderAlert($folderOutcome)
         .onChange(of: router.importRequest) { _, _ in
-            openAppFolderInFiles()
+            showMusicPicker = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .cosmosSettingsDidChange)) { _ in
             settings = DeleteSettings.load()
@@ -463,21 +475,13 @@ struct LibraryView: View {
         }
     }
 
-    private func openAppFolderInFiles() {
-        let path = AppPaths.documentsURL.path
-        let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
-        if let url = URL(string: "shareddocuments://\(encoded)") {
-            UIApplication.shared.open(url)
-        }
-    }
-
-    /// Open the app's folder in Files, refresh the library, or import an M3U playlist.
+    /// Add songs, refresh the library, or import an M3U playlist.
     @ViewBuilder
     private var addMenuItems: some View {
         Button {
-            openAppFolderInFiles()
+            showMusicPicker = true
         } label: {
-            Label("Открыть папку в «Файлах»", systemImage: "folder.badge.plus")
+            Label(Localized.addSongsFiles, systemImage: "music.note")
         }
         Button {
             Task { await AppCoordinator.shared.manualSync() }
@@ -546,7 +550,7 @@ struct LibraryView: View {
             message: Localized.welcomeMessage,
             actionTitle: Localized.addSongs
         ) {
-            openAppFolderInFiles()
+            showMusicPicker = true
         }
     }
 
