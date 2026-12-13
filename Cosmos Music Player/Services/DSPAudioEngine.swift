@@ -14,6 +14,13 @@ import AVFoundation
 import UIKit
 import AudioToolbox
 
+// MARK: - Swift 6 Concurrency compatibility for AVAudioUnit and UIViewController
+// These extensions are required because AVAudioUnit methods like
+// withCheckedContinuation, requestViewController, etc. are not marked @Sendable
+// in older deployment targets, but we need them for modern async/await patterns.
+extension AVAudioUnit: @retroactive @unchecked Sendable {}
+extension UIViewController: @retroactive @unchecked Sendable {}
+
 // MARK: - DSP Settings Storage
 
 @MainActor
@@ -266,11 +273,18 @@ final class DSPAudioEngineManager: ObservableObject {
     }
 
     // Request RoughRider3 UI view controller (via CoreAudioKit)
-    func requestRoughRiderViewController() -> UIViewController? {
-        // This would use CoreAudioKit to present the plugin's UI
-        // For now, return nil as full CoreAudioKit integration requires additional setup
-        // In a full implementation, this would present the Audio Unit's view controller
-        print("🎛️ Requesting RoughRider3 plugin UI view controller")
+    func requestRoughRiderViewController() async -> UIViewController? {
+        // Use CoreAudioKit to present the Audio Unit's view controller
+        // This requires import CoreAudioKit at the module level
+        if let roughRider = roughRiderNode {
+            do {
+                return try await roughRider.auAudioUnit.requestViewController()
+            } catch {
+                print("⚠️ Failed to request RoughRider3 UI view controller: \(error.localizedDescription)")
+                return nil
+            }
+        }
+        print("⚠️ No RoughRider3 unit available to present UI")
         return nil
     }
 
@@ -418,7 +432,12 @@ final class DSPAudioEngineManager: ObservableObject {
 
         if let timePitch = timePitchNode {
             timePitch.rate = Float(clampedRate)
-            timePitch.pitch = pitchLocked ? 1.0 : Float(clampedRate)  // Maintain pitch when speed changes
+            // Pitch in cents: 0.0 cents = no pitch change
+            // Vinyl mode: pitch shift = 1200 * log2(rate) cents
+            // When pitchLocked = true: keep pitch at 0 cents (no shift)
+            // When pitchLocked = false: shift pitch proportionally to rate change
+            let pitchInCents: Float = pitchLocked ? 0.0 : Float(1200.0 * log2(clampedRate))
+            timePitchNode.pitch = pitchInCents
         }
 
         dspSettings.playbackRate = clampedRate
@@ -439,10 +458,11 @@ final class DSPAudioEngineManager: ObservableObject {
         // 1. Check EQ bands
         checkEQZeroCPUBypass()
 
-        // 2. Check timePitch node: if rate is 1.0x and pitch is normal, set bypass
+        // 2. Check timePitch node: if rate is 1.0x and pitch is within 1 cent,
+        //    set bypass. Using 1.0 cent threshold instead of exact match for stability.
         if let timePitch = timePitchNode {
             let rateIsOne = abs(timePitch.rate - 1.0) < 0.01
-            let pitchIsNormal = abs(timePitch.pitch - 1.0) < 0.01
+            let pitchIsNormal = abs(timePitch.pitch) < 1.0
 
             if rateIsOne && pitchIsNormal {
                 timePitch.bypass = true
@@ -458,14 +478,13 @@ final class DSPAudioEngineManager: ObservableObject {
         // Increase buffer size for background stability
         try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.100)
 
-        // Bypass CPU-intensive effects when in background
+        // Keep EQ bypassed to save CPU, but preserve RoughRider3 and PeakLimiter
+        // compression/protection in background - user experience depends on them
         if let eqNode = eqNode {
             eqNode.bypass = true
         }
-        if let roughRider = roughRiderNode {
-            roughRider.auAudioUnit.shouldBypassEffect = true
-        }
-        peakLimiterNode?.auAudioUnit.shouldBypassEffect = true
+        // Note: RoughRider3 bypass is NOT forced here - compression stays active
+        // Note: PeakLimiter bypass is NOT forced here - -0.5 dB protection stays active
 
         print("🔒 DSP Audio Engine optimized for background mode")
     }
@@ -478,9 +497,11 @@ final class DSPAudioEngineManager: ObservableObject {
         if let eqNode = eqNode {
             checkEQZeroCPUBypass()
         }
+        // RoughRider3: restore previous bypass state (was never forced to bypass in background)
         if let roughRider = roughRiderNode {
             roughRider.auAudioUnit.shouldBypassEffect = isRoughRiderBypassed
         }
+        // PeakLimiter: restore previous state - enabled when antiClipEnabled, disabled otherwise
         peakLimiterNode?.auAudioUnit.shouldBypassEffect = !antiClipEnabled
 
         print("🔓 DSP Audio Engine restored for foreground mode")
