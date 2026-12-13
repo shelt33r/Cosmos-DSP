@@ -1919,6 +1919,7 @@ private struct MiniPlayerLabels: View {
         // transport controls, so titles have as much room as possible before
         // truncating.
         .frame(maxWidth: .infinity, alignment: .leading)
+        .offset(y: -1)
     }
 }
 
