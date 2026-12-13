@@ -14,30 +14,16 @@ import UIKit
 struct DSPControlView: View {
     @ObservedObject private var dsp = DSPAudioEngineManager.shared
 
+    @State private var sliderRate: Double = 1.0
+    @State private var sliderOutputLevel: Double = 0.0
     @State private var presentedRoughRiderVC: PresentedAudioUnitVC?
     @State private var isLoadingRoughRiderUI = false
     @State private var roughRiderErrorMessage: String?
-
-    private var rateBinding: Binding<Double> {
-        Binding(
-            get: { dsp.currentRate },
-            set: { newRate in
-                dsp.setPlaybackRate(newRate)
-            }
-        )
-    }
 
     private var roughRiderBypassBinding: Binding<Bool> {
         Binding(
             get: { dsp.isRoughRiderBypassed },
             set: { dsp.setRoughRiderBypass($0) }
-        )
-    }
-
-    private var roughRiderOutputLevelBinding: Binding<Double> {
-        Binding(
-            get: { dsp.outputLevelDB },
-            set: { dsp.setRoughRiderOutputLevel($0) }
         )
     }
 
@@ -60,36 +46,53 @@ struct DSPControlView: View {
                     HStack {
                         Text("Скорость")
                         Spacer()
-                        Text(String(format: "%.2fx", dsp.currentRate))
+                        Text(String(format: "%.2fx", sliderRate))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
 
                     HStack(spacing: 10) {
                         Button("-0.01") {
-                            dsp.setPlaybackRate(dsp.currentRate - 0.01)
+                            let updated = max(0.50, ((sliderRate - 0.01) * 100.0).rounded() / 100.0)
+                            sliderRate = updated
+                            dsp.setPlaybackRate(updated, persist: false)
+                            dsp.saveSettings()
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .disabled(dsp.currentRate <= 0.501)
+                        .disabled(sliderRate <= 0.501)
 
-                        Slider(value: rateBinding, in: 0.50...2.00, step: 0.01)
+                        Slider(value: $sliderRate, in: 0.50...2.00, step: 0.01) {
+                            EmptyView()
+                        } onEditingChanged: { editing in
+                            if !editing {
+                                dsp.setPlaybackRate(sliderRate, persist: false)
+                                dsp.saveSettings()
+                            }
+                        }
+                        .onChange(of: sliderRate) { _, newValue in
+                            dsp.setPlaybackRate(newValue, persist: false)
+                        }
 
                         Button("+0.01") {
-                            dsp.setPlaybackRate(dsp.currentRate + 0.01)
+                            let updated = min(2.00, ((sliderRate + 0.01) * 100.0).rounded() / 100.0)
+                            sliderRate = updated
+                            dsp.setPlaybackRate(updated, persist: false)
+                            dsp.saveSettings()
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .disabled(dsp.currentRate >= 1.999)
+                        .disabled(sliderRate >= 1.999)
                     }
                 }
 
                 Button {
+                    sliderRate = 1.0
                     dsp.resetPlaybackRate()
                 } label: {
                     Label("Сбросить 1.0x", systemImage: "arrow.counterclockwise")
                 }
-                .disabled(abs(dsp.currentRate - 1.0) < 0.001)
+                .disabled(abs(sliderRate - 1.0) < 0.001)
             } header: {
                 Text("Скорость воспроизведения")
             } footer: {
@@ -117,12 +120,22 @@ struct DSPControlView: View {
                     HStack {
                         Text("Output Level")
                         Spacer()
-                        Text(String(format: "%+.1f dB", dsp.outputLevelDB))
+                        Text(String(format: "%+.1f dB", sliderOutputLevel))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    Slider(value: roughRiderOutputLevelBinding, in: -18.0...12.0, step: 0.5)
-                        .disabled(!isRoughRiderReady)
+                    Slider(value: $sliderOutputLevel, in: -18.0...12.0, step: 0.5) {
+                        EmptyView()
+                    } onEditingChanged: { editing in
+                        if !editing {
+                            dsp.setRoughRiderOutputLevel(sliderOutputLevel, persist: false)
+                            dsp.saveSettings()
+                        }
+                    }
+                    .onChange(of: sliderOutputLevel) { _, newValue in
+                        dsp.setRoughRiderOutputLevel(newValue, persist: false)
+                    }
+                    .disabled(!isRoughRiderReady)
                 }
 
                 Button {
@@ -157,8 +170,13 @@ struct DSPControlView: View {
                 Text("Ограничивает пики сигнала на уровне -0.5 dB после микшера, предотвращая цифровые искажения.")
             }
         }
+        .scrollContentBackground(.visible)
         .navigationTitle("DSP и RoughRider3")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            sliderRate = dsp.currentRate
+            sliderOutputLevel = dsp.outputLevelDB
+        }
         .sheet(item: $presentedRoughRiderVC) { wrapper in
             NavigationStack {
                 AudioUnitViewControllerHost(viewController: wrapper.viewController)

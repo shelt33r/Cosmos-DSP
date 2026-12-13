@@ -25,22 +25,12 @@ extension UIViewController: @retroactive @unchecked Sendable {}
 // MARK: - DSP Settings Storage
 
 @MainActor
-final class DSPSettings: ObservableObject {
-    @Published var playbackRate: Double = 1.0 {
-        didSet { saveRate() }
-    }
-    @Published var pitchLock: Bool = false {
-        didSet { savePitchLock() }
-    }
-    @Published var roughRiderBypass: Bool = false {
-        didSet { saveRoughRiderBypass() }
-    }
-    @Published var roughRiderOutputLevel: Double = 0.0 {
-        didSet { saveOutputLevel() }
-    }
-    @Published var antiClipEnabled: Bool = true {
-        didSet { saveAntiClipEnabled() }
-    }
+final class DSPSettings {
+    var playbackRate: Double = 1.0
+    var pitchLock: Bool = false
+    var roughRiderBypass: Bool = false
+    var roughRiderOutputLevel: Double = 0.0
+    var antiClipEnabled: Bool = true
 
     private let userDefaults = UserDefaults.standard
     private let rateKey = "dsp_playback_rate"
@@ -48,6 +38,7 @@ final class DSPSettings: ObservableObject {
     private let bypassKey = "dsp_rough_rider_bypass"
     private let levelKey = "dsp_output_level"
     private let antiClipKey = "dsp_anti_clip_enabled"
+    private var saveWorkItem: DispatchWorkItem?
 
     init() {
         loadSettings()
@@ -71,24 +62,25 @@ final class DSPSettings: ObservableObject {
         }
     }
 
-    private func saveRate() {
+    func saveAll() {
+        saveWorkItem?.cancel()
+        saveWorkItem = nil
         userDefaults.setValue(playbackRate, forKey: rateKey)
-    }
-
-    private func savePitchLock() {
         userDefaults.setValue(pitchLock, forKey: pitchLockKey)
-    }
-
-    private func saveRoughRiderBypass() {
         userDefaults.setValue(roughRiderBypass, forKey: bypassKey)
-    }
-
-    private func saveOutputLevel() {
         userDefaults.setValue(roughRiderOutputLevel, forKey: levelKey)
+        userDefaults.setValue(antiClipEnabled, forKey: antiClipKey)
     }
 
-    private func saveAntiClipEnabled() {
-        userDefaults.setValue(antiClipEnabled, forKey: antiClipKey)
+    func scheduleSave(delay: TimeInterval = 0.4) {
+        saveWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.saveAll()
+            }
+        }
+        saveWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 }
 
@@ -280,12 +272,21 @@ final class DSPAudioEngineManager: ObservableObject {
         return true
     }
 
+    /// Persists the latest in-memory DSP settings immediately and syncs published values.
+    func saveSettings() {
+        currentRate = dspSettings.playbackRate
+        outputLevelDB = dspSettings.roughRiderOutputLevel
+        dspSettings.saveAll()
+    }
+
     /// Applies all saved settings (`playbackRate`, `roughRiderBypass`,
     /// `roughRiderOutputLevel`, `antiClipEnabled`) to the currently active nodes.
     func applyAllSettings() {
-        setPlaybackRate(dspSettings.playbackRate)
+        setPlaybackRate(dspSettings.playbackRate, persist: false)
+        currentRate = dspSettings.playbackRate
         setRoughRiderBypass(dspSettings.roughRiderBypass)
-        setRoughRiderOutputLevel(dspSettings.roughRiderOutputLevel)
+        setRoughRiderOutputLevel(dspSettings.roughRiderOutputLevel, persist: false)
+        outputLevelDB = dspSettings.roughRiderOutputLevel
         setAntiClipEnabled(dspSettings.antiClipEnabled)
         updateZeroCPUBypass()
     }
@@ -374,7 +375,8 @@ final class DSPAudioEngineManager: ObservableObject {
 
         // Configure RoughRider parameters
         setRoughRiderBypass(dspSettings.roughRiderBypass)
-        setRoughRiderOutputLevel(dspSettings.roughRiderOutputLevel)
+        setRoughRiderOutputLevel(dspSettings.roughRiderOutputLevel, persist: false)
+        outputLevelDB = dspSettings.roughRiderOutputLevel
 
         print("✅ RoughRider3 AUv3 plugin instantiated successfully")
     }
@@ -383,6 +385,7 @@ final class DSPAudioEngineManager: ObservableObject {
     func setRoughRiderBypass(_ bypass: Bool) {
         isRoughRiderBypassed = bypass
         dspSettings.roughRiderBypass = bypass
+        dspSettings.scheduleSave()
         if let roughRider = roughRiderNode {
             // RoughRider uses shouldBypassEffect on the underlying AUAudioUnit
             roughRider.auAudioUnit.shouldBypassEffect = bypass
@@ -390,10 +393,9 @@ final class DSPAudioEngineManager: ObservableObject {
     }
 
     // Set RoughRider output level (-18 dB to +12 dB)
-    func setRoughRiderOutputLevel(_ levelDB: Double) {
+    func setRoughRiderOutputLevel(_ levelDB: Double, persist: Bool = true) {
         // Clamp to valid range: -18 ... +12
         let clampedLevel = min(max(levelDB, -18.0), 12.0)
-        outputLevelDB = clampedLevel
         dspSettings.roughRiderOutputLevel = clampedLevel
 
         let gainFactor = Float(pow(10.0, clampedLevel / 20.0))
@@ -401,6 +403,11 @@ final class DSPAudioEngineManager: ObservableObject {
             // Apply the level via the mixer's output volume after the effect
             // chain; AVAudioMixerNode exposes .outputVolume, not .gain.
             mixer.outputVolume = gainFactor
+        }
+
+        if persist {
+            outputLevelDB = clampedLevel
+            dspSettings.scheduleSave()
         }
     }
 
@@ -437,6 +444,7 @@ final class DSPAudioEngineManager: ObservableObject {
     func setAntiClipEnabled(_ enabled: Bool) {
         antiClipEnabled = enabled
         dspSettings.antiClipEnabled = enabled
+        dspSettings.scheduleSave()
 
         if let limiter = peakLimiterNode {
             limiter.auAudioUnit.shouldBypassEffect = !enabled
@@ -526,10 +534,9 @@ final class DSPAudioEngineManager: ObservableObject {
 
     // MARK: - Playback Rate Shift (Clean Varispeed Resampling)
 
-    func setPlaybackRate(_ rate: Double) {
+    func setPlaybackRate(_ rate: Double, persist: Bool = true) {
         // Clamp rate to 0.50x - 2.00x with 0.01 step precision
         let clampedRate = (min(max(rate, 0.50), 2.00) * 100.0).rounded() / 100.0
-        currentRate = clampedRate
         dspSettings.playbackRate = clampedRate
 
         if let varispeed = varispeedNode {
@@ -542,12 +549,16 @@ final class DSPAudioEngineManager: ObservableObject {
             }
         }
 
-        print("▶️ Playback rate set to \(String(format: "%.2fx", clampedRate)) (Varispeed bypass: \(abs(clampedRate - 1.0) < 0.001))")
+        if persist {
+            currentRate = clampedRate
+            dspSettings.scheduleSave()
+        }
     }
 
     // Reset rate to 1.0x
     func resetPlaybackRate() {
-        setPlaybackRate(1.0)
+        setPlaybackRate(1.0, persist: true)
+        saveSettings()
     }
 
     // MARK: - Zero-CPU Bypass Logic

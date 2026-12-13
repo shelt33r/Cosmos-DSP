@@ -187,6 +187,7 @@ struct PlayerView: View {
                 DSPControlView()
             }
             .presentationDetents([.medium, .large])
+            .presentationBackground(Color(.systemGroupedBackground))
         }
         .onAppear {
             Task {
