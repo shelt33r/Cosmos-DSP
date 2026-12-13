@@ -16,7 +16,8 @@ struct DSPControlView: View {
 
     @State private var sliderRate: Double = 1.0
     @State private var sliderOutputLevel: Double = 0.0
-    @State private var presentedRoughRiderVC: PresentedAudioUnitVC?
+    @State private var showPluginUI = false
+    @State private var roughRiderVC: UIViewController?
     @State private var isLoadingRoughRiderUI = false
     @State private var roughRiderErrorMessage: String?
 
@@ -177,18 +178,50 @@ struct DSPControlView: View {
             sliderRate = dsp.currentRate
             sliderOutputLevel = dsp.outputLevelDB
         }
-        .sheet(item: $presentedRoughRiderVC) { wrapper in
-            NavigationStack {
-                AudioUnitViewControllerHost(viewController: wrapper.viewController)
-                    .navigationTitle("RoughRider3")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Готово") {
-                                presentedRoughRiderVC = nil
-                            }
-                        }
-                    }
+        .fullScreenCover(isPresented: $showPluginUI) {
+            ZStack(alignment: .topTrailing) {
+                Color.black.ignoresSafeArea()
+
+                if let vc = roughRiderVC {
+                    AudioUnitViewControllerHost(viewController: vc)
+                        .ignoresSafeArea()
+                }
+
+                Button {
+                    showPluginUI = false
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 30))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(16)
+                }
+                .accessibilityLabel("Закрыть")
+            }
+            .onAppear {
+                AppDelegate.allowLandscapeForPlugin = true
+                updateInterfaceOrientation(.allButUpsideDown)
+            }
+            .onDisappear {
+                AppDelegate.allowLandscapeForPlugin = false
+                updateInterfaceOrientation(.portrait)
+                roughRiderVC = nil
+            }
+        }
+    }
+
+    private func updateInterfaceOrientation(_ mask: UIInterfaceOrientationMask) {
+        guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+        if #available(iOS 16.0, *) {
+            for window in windowScene.windows {
+                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+                var top = window.rootViewController?.presentedViewController
+                while let current = top {
+                    current.setNeedsUpdateOfSupportedInterfaceOrientations()
+                    top = current.presentedViewController
+                }
+            }
+            windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error in
+                print("⚠️ Geometry update failed: \(error.localizedDescription)")
             }
         }
     }
@@ -203,7 +236,8 @@ struct DSPControlView: View {
             await MainActor.run {
                 isLoadingRoughRiderUI = false
                 if let vc {
-                    presentedRoughRiderVC = PresentedAudioUnitVC(viewController: vc)
+                    roughRiderVC = vc
+                    showPluginUI = true
                 } else {
                     roughRiderErrorMessage = "Не удалось открыть интерфейс RoughRider3."
                 }
@@ -212,17 +246,17 @@ struct DSPControlView: View {
     }
 }
 
-private struct PresentedAudioUnitVC: Identifiable {
-    let id = UUID()
-    let viewController: UIViewController
-}
-
 private struct AudioUnitViewControllerHost: UIViewControllerRepresentable {
     let viewController: UIViewController
 
     func makeUIViewController(context: Context) -> UIViewController {
-        viewController
+        viewController.preferredContentSize = .zero
+        viewController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        return viewController
     }
 
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
+        uiViewController.preferredContentSize = .zero
+        uiViewController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    }
 }

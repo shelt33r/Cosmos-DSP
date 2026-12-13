@@ -10,6 +10,14 @@ import AVFoundation
 import Intents
 
 class AppDelegate: NSObject, UIApplicationDelegate {
+    @MainActor static var allowLandscapeForPlugin = false
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        MainActor.assumeIsolated {
+            AppDelegate.allowLandscapeForPlugin ? .allButUpsideDown : .portrait
+        }
+    }
+
     func application(_ application: UIApplication, handle intent: INIntent, completionHandler: @escaping (INIntentResponse) -> Void) {
         SiriDiag.log("APP AppDelegate.handle intent=\(type(of: intent))")
         if let playMediaIntent = intent as? INPlayMediaIntent {
