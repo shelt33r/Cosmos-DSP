@@ -147,7 +147,7 @@ class DiscogsAPIService: ObservableObject, @unchecked Sendable {
     
     private init() {
         // Set up cache directory
-        let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let documentsPath = AppPaths.documentsURL
         cacheDirectory = documentsPath.appendingPathComponent("DiscogsCache")
         
         // Create cache directory if it doesn't exist

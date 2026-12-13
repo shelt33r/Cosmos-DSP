@@ -1024,7 +1024,7 @@ struct PlaylistTileCover: View {
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .task(id: tracks.first?.stableId) {
                 if let path = playlist.customCoverImagePath, !path.isEmpty,
-                   let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.clq.Cosmos-Music-Player"),
+                   let container = Optional(AppPaths.sharedContainerURL),
                    let data = try? Data(contentsOf: container.appendingPathComponent(path)) {
                     customCover = UIImage(data: data)
                 }

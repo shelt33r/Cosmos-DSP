@@ -295,7 +295,7 @@ class HybridMusicAPIService: ObservableObject, @unchecked Sendable {
         self.spotifyAPI = SpotifyAPIService.shared
 
         // Set up cache directory
-        let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let documentsPath = AppPaths.documentsURL
         cacheDirectory = documentsPath.appendingPathComponent("HybridMusicCache")
 
         // Create cache directory if it doesn't exist

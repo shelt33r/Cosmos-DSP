@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		230D66372E894889007C642A /* SFBAudioEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 230D66362E894889007C642A /* SFBAudioEngine */; };
 		2312D61A2E6090E4007F756D /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 2312D6192E6090E4007F756D /* GRDB */; };
+		C0A0D10A2F00000100000001 /* CoreAudioKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0A0D10A2F00000100000002 /* CoreAudioKit.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -26,6 +27,7 @@
 
 /* Begin PBXFileReference section */
 		2312D60C2E6090E2007F756D /* Cosmos Music Player.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Cosmos Music Player.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		C0A0D10A2F00000100000002 /* CoreAudioKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreAudioKit.framework; path = System/Library/Frameworks/CoreAudioKit.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -56,6 +58,7 @@
 			files = (
 				2312D61A2E6090E4007F756D /* GRDB in Frameworks */,
 				230D66372E894889007C642A /* SFBAudioEngine in Frameworks */,
+				C0A0D10A2F00000100000001 /* CoreAudioKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -85,6 +88,7 @@
 				23C312DC2E78015500342F7C /* Intents.framework */,
 				239B247C2EE59BEC009F83F1 /* WidgetKit.framework */,
 				239B247E2EE59BEC009F83F1 /* SwiftUI.framework */,
+				C0A0D10A2F00000100000002 /* CoreAudioKit.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";

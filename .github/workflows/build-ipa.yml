@@ -30,9 +30,35 @@ jobs:
 
       - name: Package IPA
         run: |
-          mkdir -p Payload
-          APP_PATH=$(find build/Build/Products/Release-iphoneos -name "*.app" -maxdepth 1)
-          cp -R "$APP_PATH" Payload/
+          set -euo pipefail
+          PRODUCTS=build/Build/Products/Release-iphoneos
+          APP_PATH=$(find "$PRODUCTS" -maxdepth 1 -name "*.app" | head -n 1)
+          [ -n "$APP_PATH" ] || { echo "No .app found"; exit 1; }
+          APP_NAME=$(basename "$APP_PATH")
+
+          # Make sure every dynamic framework the build produced is embedded
+          mkdir -p "$APP_PATH/Frameworks"
+          for FW in "$PRODUCTS"/*.framework "$PRODUCTS"/PackageFrameworks/*.framework; do
+            [ -d "$FW" ] || continue
+            NAME=$(basename "$FW")
+            if [ ! -d "$APP_PATH/Frameworks/$NAME" ]; then
+              echo "Embedding missing $NAME"
+              ditto "$FW" "$APP_PATH/Frameworks/$NAME"
+            fi
+          done
+
+          # Verify every @rpath dependency of the main binary is present
+          EXEC=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_PATH/Info.plist")
+          otool -L "$APP_PATH/$EXEC" | awk '/@rpath/ {print $1}' | while read -r DEP; do
+            REL=${DEP#@rpath/}
+            if [ ! -e "$APP_PATH/Frameworks/$REL" ]; then
+              echo "::error::Missing embedded dependency: $DEP"; exit 1
+            fi
+          done
+          echo "Embedded frameworks:"; ls -1 "$APP_PATH/Frameworks" || true
+
+          rm -rf Payload && mkdir -p Payload
+          ditto "$APP_PATH" "Payload/$APP_NAME"
           zip -qry "CosmosDSP-v1.${{ github.run_number }}.ipa" Payload
 
       - name: Upload IPA Artifact

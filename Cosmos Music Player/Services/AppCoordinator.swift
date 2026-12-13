@@ -961,9 +961,7 @@ class AppCoordinator: ObservableObject {
     }
 
     private func updateWidgetPlaylists(playlists: [Playlist]) async {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.dev.clq.Cosmos-Music-Player"
-        ) else {
+        guard let containerURL = Optional(AppPaths.sharedContainerURL) else {
             print("⚠️ Widget: Failed to get shared container URL")
             return
         }

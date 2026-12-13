@@ -804,9 +804,7 @@ private func loadCustomPlaylistCover(for playlist: Playlist) -> UIImage? {
         return nil
     }
 
-    guard let containerURL = FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: "group.dev.clq.Cosmos-Music-Player"
-    ) else {
+    guard let containerURL = Optional(AppPaths.sharedContainerURL) else {
         return nil
     }
 

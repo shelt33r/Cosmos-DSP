@@ -31,8 +31,7 @@ final class SiriLibraryDonations {
     private init() {}
 
     nonisolated static var mixIndexURL: URL? {
-        FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: "group.dev.clq.Cosmos-Music-Player")?
+        Optional(AppPaths.sharedContainerURL)?
             .appendingPathComponent("Library/siri-mixes.json")
     }
 

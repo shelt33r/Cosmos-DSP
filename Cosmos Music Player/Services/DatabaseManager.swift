@@ -414,19 +414,19 @@ class DatabaseManager: @unchecked Sendable {
                 print("✅ In-memory database created successfully")
             } catch {
                 // Absolute last resort - this should never happen
-                fatalError("Critical error: Unable to initialize any database: \(error)")
+                databaseInitializationFailureDescription = String(describing: error)
+                print("❌ Critical error: Unable to initialize any database: \(error)")
             }
         }
     }
 
     private func getDatabaseURL() throws -> URL {
         // Try to use app group container first for sharing with Siri extension
-        if let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.clq.Cosmos-Music-Player") {
+        if let containerURL = Optional(AppPaths.sharedContainerURL) {
             return containerURL.appendingPathComponent("cosmos_music.db")
         } else {
             // Fallback to documents directory
-            let documentsPath = FileManager.default.urls(for: .documentDirectory,
-                                                       in: .userDomainMask).first!
+            let documentsPath = AppPaths.documentsURL
             return documentsPath.appendingPathComponent("MusicLibrary.sqlite")
         }
     }

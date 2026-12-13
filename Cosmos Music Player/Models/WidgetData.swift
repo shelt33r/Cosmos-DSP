@@ -167,7 +167,7 @@ final class WidgetDataManager: @unchecked Sendable {
     // MARK: - Artwork File Storage (avoids 4MB UserDefaults limit)
     
     private func getSharedContainerURL() -> URL? {
-        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.clq.Cosmos-Music-Player")
+        return Optional(AppPaths.sharedContainerURL)
     }
     
     private func saveArtwork(_ data: Data) {

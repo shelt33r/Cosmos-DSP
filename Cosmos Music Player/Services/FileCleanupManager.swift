@@ -377,7 +377,7 @@ class FileCleanupManager: ObservableObject {
         print("🧹 Checking for library files that no longer exist...")
 
         let iCloudFolderURL = stateManager.getMusicFolderURL()
-        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let documentsURL = AppPaths.documentsURL
         if let iCloudFolderURL {
             print("🧹 iCloud folder URL: \(iCloudFolderURL.path)")
         } else {

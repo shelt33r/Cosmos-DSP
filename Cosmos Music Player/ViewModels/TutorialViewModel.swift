@@ -72,48 +72,9 @@ class TutorialViewModel: ObservableObject {
     }
     
     func checkAppleIDStatus() {
-        // Use Apple's recommended CloudKit approach for detecting iCloud sign-in status
-        CKContainer.default().accountStatus { [weak self] accountStatus, error in
-            Task { @MainActor in
-                guard let self = self else { return }
-                
-                if let error = error {
-                    print("📱 Apple ID check: ❓ CloudKit error: \(error.localizedDescription)")
-                    // Fallback to FileManager approach
-                    self.fallbackAppleIDCheck()
-                    return
-                }
-                
-                switch accountStatus {
-                case .available:
-                    self.isSignedIntoAppleID = true
-                    self.appleIDDetectionFailed = false
-                    print("📱 Apple ID check: ✅ Confirmed signed into iCloud (CloudKit)")
-                    
-                case .noAccount:
-                    self.isSignedIntoAppleID = false
-                    self.appleIDDetectionFailed = false
-                    print("📱 Apple ID check: ❌ Not signed into iCloud (CloudKit)")
-                    
-                case .restricted:
-                    self.isSignedIntoAppleID = false
-                    self.appleIDDetectionFailed = true
-                    print("📱 Apple ID check: ⚠️ iCloud access restricted (CloudKit)")
-                    
-                case .couldNotDetermine:
-                    self.isSignedIntoAppleID = false
-                    self.appleIDDetectionFailed = true
-                    print("📱 Apple ID check: ❓ Could not determine status (CloudKit)")
-                    
-                case .temporarilyUnavailable:
-                    print("Error line 104 of TutorialViewModel")
-                @unknown default:
-                    self.isSignedIntoAppleID = false
-                    self.appleIDDetectionFailed = true
-                    print("📱 Apple ID check: ❓ Unknown CloudKit status")
-                }
-            }
-        }
+        // CKContainer.default() traps when the CloudKit entitlement is missing
+        // (sideloaded/re-signed builds), so use the entitlement-free check.
+        fallbackAppleIDCheck()
     }
     
     private func fallbackAppleIDCheck() {

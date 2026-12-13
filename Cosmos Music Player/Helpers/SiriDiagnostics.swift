@@ -16,9 +16,7 @@ enum SiriDiag {
     nonisolated(unsafe) private static var migrated = false
 
     static func log(_ message: String) {
-        guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: appGroupId
-        ) else { return }
+        guard let container = Optional(AppPaths.sharedContainerURL) else { return }
         let dir = container.appendingPathComponent("Library", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("siri-diagnostics.log")

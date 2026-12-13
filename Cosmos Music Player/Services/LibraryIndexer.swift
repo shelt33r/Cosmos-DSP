@@ -297,7 +297,7 @@ actor ExternalBookmarkStore {
     private var cachedBookmarks: [String: Data]?
 
     private init() {
-        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let documentsURL = AppPaths.documentsURL
         fileURL = documentsURL.appendingPathComponent("ExternalFileBookmarks.plist")
     }
 
@@ -1846,7 +1846,7 @@ class LibraryIndexer: NSObject, ObservableObject {
         return false
     }
 
-    static let localDocumentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+    static let localDocumentsURL = AppPaths.documentsURL
 
     /// Indexes the on-device Documents folder alongside an iCloud scan.
     /// Returns whether the folder was enumerated successfully, so the caller
@@ -1953,7 +1953,7 @@ class LibraryIndexer: NSObject, ObservableObject {
         }
         
         // Scan local Documents folder
-        let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let documentsPath = AppPaths.documentsURL
         print("📱 Scanning local Documents folder: \(documentsPath.path)")
         do {
             let enumeration = try await findMusicFiles(in: documentsPath)
@@ -2096,7 +2096,7 @@ class LibraryIndexer: NSObject, ObservableObject {
             let folderPath = parentFolder.path
 
             // Skip if it's directly in Documents or iCloud root
-            let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!.path
+            let documentsPath = AppPaths.documentsURL.path
             let iCloudMusicPath = stateManager.getMusicFolderURL()?.path
 
             if folderPath == documentsPath || folderPath == iCloudMusicPath {
@@ -2187,7 +2187,7 @@ class LibraryIndexer: NSObject, ObservableObject {
     
     private func scanLocalDocuments(generation: Int) async {
         guard isActiveScan(generation, mode: .offline) else { return }
-        let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let documentsPath = AppPaths.documentsURL
         
         do {
             let enumeration = try await findMusicFiles(in: documentsPath)
@@ -2815,7 +2815,7 @@ class LibraryIndexer: NSObject, ObservableObject {
     private func performSharedContainerProcessing() async {
         print("📁 Checking shared container for new music files...")
 
-        guard let sharedContainer = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.dev.clq.Cosmos-Music-Player") else {
+        guard let sharedContainer = Optional(AppPaths.sharedContainerURL) else {
             print("❌ Failed to get shared container URL")
             return
         }
@@ -3009,7 +3009,7 @@ class LibraryIndexer: NSObject, ObservableObject {
 
     private func processLegacySharedFiles(from sharedContainer: URL) async {
         let sharedMusicURL = sharedContainer.appendingPathComponent("Documents").appendingPathComponent("Music")
-        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let documentsURL = AppPaths.documentsURL
         let localMusicURL = documentsURL.appendingPathComponent("Music")
 
         // Create local Music directory if it doesn't exist

@@ -634,9 +634,7 @@ struct PlaylistCardView: View {
               !customPath.isEmpty else { return }
 
         // Load image from shared container
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.dev.clq.Cosmos-Music-Player"
-        ) else { return }
+        guard let containerURL = Optional(AppPaths.sharedContainerURL) else { return }
 
         let fileURL = containerURL.appendingPathComponent(customPath)
         if let data = try? Data(contentsOf: fileURL),
@@ -652,9 +650,7 @@ struct PlaylistCardView: View {
         guard let playlistId = playlist.id else { return }
 
         // Get shared container
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.dev.clq.Cosmos-Music-Player"
-        ) else {
+        guard let containerURL = Optional(AppPaths.sharedContainerURL) else {
             print("❌ Failed to get shared container URL")
             return
         }
@@ -1215,9 +1211,7 @@ struct PlaylistDetailScreen: View {
               !customPath.isEmpty else { return }
 
         // Load image from shared container
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.dev.clq.Cosmos-Music-Player"
-        ) else {
+        guard let containerURL = Optional(AppPaths.sharedContainerURL) else {
             print("❌ Failed to get shared container URL")
             return
         }
@@ -1235,9 +1229,7 @@ struct PlaylistDetailScreen: View {
         guard let playlistId = playlist.id else { return }
 
         // Get shared container
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.dev.clq.Cosmos-Music-Player"
-        ) else {
+        guard let containerURL = Optional(AppPaths.sharedContainerURL) else {
             print("❌ Failed to get shared container URL")
             return
         }
@@ -1289,9 +1281,7 @@ struct PlaylistDetailScreen: View {
             // Remove file from shared container if it exists
             if let customPath = playlist.customCoverImagePath,
                !customPath.isEmpty,
-               let containerURL = FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: "group.dev.clq.Cosmos-Music-Player"
-               ) {
+               let containerURL = Optional(AppPaths.sharedContainerURL) {
                 let fileURL = containerURL.appendingPathComponent(customPath)
                 try? FileManager.default.removeItem(at: fileURL)
                 print("✅ Removed custom cover file")
