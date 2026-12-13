@@ -960,6 +960,11 @@ private struct SyncedLyricsScroller: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.lyricsFadeToTransparent) private var fadeToTransparent
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var isClockAnimated: Bool {
+        clock.isRunning && scenePhase == .active
+    }
 
     @ScaledMetric(relativeTo: .title2) private var activeFontSize: CGFloat = 28
     @ScaledMetric(relativeTo: .body) private var nearFontSize: CGFloat = 21
@@ -992,18 +997,21 @@ private struct SyncedLyricsScroller: View {
     /// made this the heaviest screen in the app.
     private static let frameInterval: TimeInterval = 1.0 / 20
 
-    /// Publishes row changes the frame they happen. Paused with playback, when
-    /// a seek arrives as a new anchor and re-evaluates it anyway.
+    /// Publishes row changes the frame they happen. Unmounted while paused or
+    /// backgrounded so SwiftUI never spins a TimelineView with the screen off.
+    @ViewBuilder
     private var activeRowTracker: some View {
-        TimelineView(.animation(minimumInterval: Self.frameInterval, paused: !clock.isRunning)) { _ in
-            let index = LyricRowBuilder.activeIndex(in: rows, at: clock.time())
-            Color.clear
-                .onChange(of: index, initial: true) { _, newValue in
-                    activeIndex = newValue
-                }
+        if isClockAnimated {
+            TimelineView(.animation(minimumInterval: Self.frameInterval)) { _ in
+                let index = LyricRowBuilder.activeIndex(in: rows, at: clock.time())
+                Color.clear
+                    .onChange(of: index, initial: true) { _, newValue in
+                        activeIndex = newValue
+                    }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     var body: some View {
@@ -1115,11 +1123,18 @@ private struct SyncedLyricsScroller: View {
                     .shadow(color: isActive ? accent.opacity(0.45) : .clear, radius: 12)
             case .gap:
                 // The dots of an instrumental break still fill in time, but
-                // slowly - a few redraws a second, only while it is the one
-                // playing.
-                TimelineView(.animation(minimumInterval: 1.0 / 8, paused: !(isActive && clock.isRunning))) { _ in
+                // slowly - a few redraws a second, only while active in foreground.
+                if isActive && isClockAnimated {
+                    TimelineView(.animation(minimumInterval: 1.0 / 8)) { _ in
+                        LyricsBreakIndicator(
+                            progress: breakProgress(row, at: clock.time()),
+                            isActive: isActive,
+                            accent: accent
+                        )
+                    }
+                } else {
                     LyricsBreakIndicator(
-                        progress: breakProgress(row, at: clock.time()),
+                        progress: isActive ? breakProgress(row, at: clock.time()) : 0,
                         isActive: isActive,
                         accent: accent
                     )

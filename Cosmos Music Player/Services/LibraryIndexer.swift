@@ -458,7 +458,14 @@ class LibraryIndexer: NSObject, ObservableObject {
         case offline
     }
 
-    static let shared = LibraryIndexer()
+    private static var _shared: LibraryIndexer?
+    static var sharedIfInitialized: LibraryIndexer? { _shared }
+    static var shared: LibraryIndexer {
+        if let existing = _shared { return existing }
+        let instance = LibraryIndexer()
+        _shared = instance
+        return instance
+    }
 
     @Published var isIndexing = false {
         // One "Library scan" signpost per scan, however it ends (complete,
@@ -3600,137 +3607,81 @@ class AudioMetadataParser {
             throw AudioParseError.fileSizeError
         }
         
-        print("📖 Reading FLAC data for: \(url.lastPathComponent)")
-        
-        // Use NSFileCoordinator to properly read iCloud files
-        let data: Data = try await withCheckedThrowingContinuation { continuation in
+        // Read ONLY the FLAC metadata blocks via FileHandle inside
+        // NSFileCoordinator instead of mapping the entire 50-150 MB FLAC file.
+        let blocks: AudioFileHeaderReader.FLACHeaderBlocks = try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                var error: NSError?
-                let coordinator = NSFileCoordinator()
-                var coordinatedData: Data?
-                var coordinatedError: Error?
-                
-                coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &error) { (readingURL) in
-                    do {
-                        // Create fresh URL to avoid stale metadata
+                do {
+                    let result = try AudioFileHeaderReader.readCoordinated(at: url) { readingURL in
                         let freshURL = URL(fileURLWithPath: readingURL.path)
-                        print("🔄 Using NSFileCoordinator to read: \(freshURL.lastPathComponent)")
-                        
-                        // Check if file actually exists at path
                         guard FileManager.default.fileExists(atPath: freshURL.path) else {
-                            coordinatedError = AudioParseError.fileNotReadable
-                            return
+                            throw AudioParseError.fileNotReadable
                         }
-                        
-                        // Map instead of loading the whole file - metadata lives at
-                        // the start, and 2000 x full FLAC reads spikes memory
-                        coordinatedData = try Data(contentsOf: freshURL, options: .mappedIfSafe)
-                        print("✅ FLAC data read successfully via NSFileCoordinator: \(coordinatedData?.count ?? 0) bytes")
-                    } catch {
-                        print("❌ Failed to read FLAC data via NSFileCoordinator: \(error)")
-                        coordinatedError = error
+                        return try AudioFileHeaderReader.readFLACMetadataBlocks(
+                            from: freshURL,
+                            includePicture: false
+                        )
                     }
-                }
-                
-                if let error = error {
-                    print("❌ NSFileCoordinator error: \(error)")
+                    continuation.resume(returning: result)
+                } catch {
+                    print("❌ Failed to read FLAC metadata blocks for \(url.lastPathComponent): \(error)")
                     continuation.resume(throwing: error)
-                } else if let coordinatedError = coordinatedError {
-                    continuation.resume(throwing: coordinatedError)
-                } else if let data = coordinatedData {
-                    continuation.resume(returning: data)
-                } else {
-                    continuation.resume(throwing: AudioParseError.fileNotReadable)
                 }
             }
         }
-        
-        if data.count < 42 {
-            throw AudioParseError.invalidFile
-        }
-        
-        var offset = 4
-        
-        while offset < data.count {
-            let blockHeader = data[offset]
-            let isLast = (blockHeader & 0x80) != 0
-            let blockType = blockHeader & 0x7F
-            
-            offset += 1
-            
-            guard offset + 3 <= data.count else { break }
-            
-            let blockSize = Int(data[offset]) << 16 | Int(data[offset + 1]) << 8 | Int(data[offset + 2])
-            offset += 3
-            
-            if blockType == 0 {
-                if offset + 18 <= data.count {
-                    sampleRate = Int(data[offset + 10]) << 12 | Int(data[offset + 11]) << 4 | Int(data[offset + 12]) >> 4
-                    channels = Int((data[offset + 12] >> 1) & 0x07) + 1
-                    bitDepth = Int(((data[offset + 12] & 0x01) << 4) | (data[offset + 13] >> 4)) + 1
-                    
-                    let totalSamples = UInt64(data[offset + 13] & 0x0F) << 32 |
-                                      UInt64(data[offset + 14]) << 24 |
-                                      UInt64(data[offset + 15]) << 16 |
-                                      UInt64(data[offset + 16]) << 8 |
-                                      UInt64(data[offset + 17])
-                    
-                    if sampleRate! > 0 {
-                        durationMs = Int((totalSamples * 1000) / UInt64(sampleRate!))
-                    }
-                }
-            } else if blockType == 4 {
-                let commentData = data.subdata(in: offset..<min(offset + blockSize, data.count))
-                let metadata = parseVorbisComments(commentData)
-                
-                title = metadata["TITLE"]
-                artist = metadata["ARTIST"] ?? metadata["ARTISTE"]
-                album = metadata["ALBUM"]
-                // ALBUMARTIST is the common spelling; some taggers write it
-                // with a space or an underscore, and Apple Music and TagLib
-                // players read those too (issue #118).
-                albumArtist = metadata["ALBUMARTIST"] ?? metadata["ALBUM ARTIST"] ?? metadata["ALBUM_ARTIST"]
-                isCompilation = metadata["COMPILATION"].map(Self.isCompilationFlag) ?? false
-                
-                // "1/12" for TRACKNUMBER/DISCNUMBER and a full "2024-05-01"
-                // for DATE are all ordinary in Vorbis comments; handing them
-                // straight to Int() returned nil and dropped the value.
-                if let trackStr = metadata["TRACKNUMBER"] {
-                    trackNumber = parseSlashSeparatedNumber(trackStr)
-                }
-                if let discStr = metadata["DISCNUMBER"] {
-                    discNumber = parseSlashSeparatedNumber(discStr)
-                }
-                if let dateStr = metadata["DATE"] ?? metadata["YEAR"] {
-                    year = parseYear(dateStr)
-                }
-                genre = metadata["GENRE"]
-                // BPM is the de facto field name; TEMPO is what some taggers
-                // (and the MusicBrainz mapping for older files) write instead.
-                if let bpmStr = metadata["BPM"] ?? metadata["TEMPO"] {
-                    bpm = parseBPM(bpmStr)
-                }
-                
-                if let gainStr = metadata["REPLAYGAIN_TRACK_GAIN"] {
-                    replaygainTrackGain = parseReplayGain(gainStr)
-                }
-                if let gainStr = metadata["REPLAYGAIN_ALBUM_GAIN"] {
-                    replaygainAlbumGain = parseReplayGain(gainStr)
-                }
-                if let peakStr = metadata["REPLAYGAIN_TRACK_PEAK"] {
-                    replaygainTrackPeak = Double(peakStr)
-                }
-                if let peakStr = metadata["REPLAYGAIN_ALBUM_PEAK"] {
-                    replaygainAlbumPeak = Double(peakStr)
-                }
-            } else if blockType == 6 {
-                // PICTURE block - embedded artwork
-                hasEmbeddedArt = true
+
+        hasEmbeddedArt = blocks.hasEmbeddedArt
+
+        if let streamInfo = blocks.streamInfo, streamInfo.count >= 18 {
+            sampleRate = Int(streamInfo[10]) << 12 | Int(streamInfo[11]) << 4 | Int(streamInfo[12]) >> 4
+            channels = Int((streamInfo[12] >> 1) & 0x07) + 1
+            bitDepth = Int(((streamInfo[12] & 0x01) << 4) | (streamInfo[13] >> 4)) + 1
+
+            let totalSamples = UInt64(streamInfo[13] & 0x0F) << 32 |
+                              UInt64(streamInfo[14]) << 24 |
+                              UInt64(streamInfo[15]) << 16 |
+                              UInt64(streamInfo[16]) << 8 |
+                              UInt64(streamInfo[17])
+
+            if let sr = sampleRate, sr > 0 {
+                durationMs = Int((totalSamples * 1000) / UInt64(sr))
             }
-            
-            offset += blockSize
-            
-            if isLast { break }
+        }
+
+        if let commentData = blocks.vorbisComment {
+            let metadata = parseVorbisComments(commentData)
+
+            title = metadata["TITLE"]
+            artist = metadata["ARTIST"] ?? metadata["ARTISTE"]
+            album = metadata["ALBUM"]
+            albumArtist = metadata["ALBUMARTIST"] ?? metadata["ALBUM ARTIST"] ?? metadata["ALBUM_ARTIST"]
+            isCompilation = metadata["COMPILATION"].map(Self.isCompilationFlag) ?? false
+
+            if let trackStr = metadata["TRACKNUMBER"] {
+                trackNumber = parseSlashSeparatedNumber(trackStr)
+            }
+            if let discStr = metadata["DISCNUMBER"] {
+                discNumber = parseSlashSeparatedNumber(discStr)
+            }
+            if let dateStr = metadata["DATE"] ?? metadata["YEAR"] {
+                year = parseYear(dateStr)
+            }
+            genre = metadata["GENRE"]
+            if let bpmStr = metadata["BPM"] ?? metadata["TEMPO"] {
+                bpm = parseBPM(bpmStr)
+            }
+            if let gainStr = metadata["REPLAYGAIN_TRACK_GAIN"] {
+                replaygainTrackGain = parseReplayGain(gainStr)
+            }
+            if let gainStr = metadata["REPLAYGAIN_ALBUM_GAIN"] {
+                replaygainAlbumGain = parseReplayGain(gainStr)
+            }
+            if let peakStr = metadata["REPLAYGAIN_TRACK_PEAK"] {
+                replaygainTrackPeak = Double(peakStr)
+            }
+            if let peakStr = metadata["REPLAYGAIN_ALBUM_PEAK"] {
+                replaygainAlbumPeak = Double(peakStr)
+            }
         }
         
         return AudioMetadata(
@@ -4943,63 +4894,16 @@ class AudioMetadataParser {
         )
     }
 
-    // Extract metadata from DSF file using DSF format specification and ID3v2 tags
+    // Extract metadata from DSF file using header-only FileHandle reads and ID3v2 tags
     private static func extractDSFMetadata(from url: URL) async throws -> (title: String?, artist: String?, album: String?, albumArtist: String?, trackNumber: Int?, discNumber: Int?, year: Int?, hasEmbeddedArt: Bool, sampleRate: Int, channels: Int, genre: String?, bpm: Double?) {
-
-        // Add memory safety check - avoid large file loading during startup if low memory
-        let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-        if fileSize > 50_000_000 { // Skip files larger than 50MB to prevent memory pressure
-            print("⚠️ Skipping large DSF file during startup: \(url.lastPathComponent) (\(fileSize) bytes)")
-            return (nil, nil, nil, nil, nil, nil, nil, false, 0, 0, nil, nil)
+        let info = try AudioFileHeaderReader.readCoordinated(at: url) { readingURL in
+            try AudioFileHeaderReader.readDSFHeaderAndID3(from: readingURL)
         }
 
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let sampleRate = info.sampleRate
+        let channels = info.channels
 
-        // Validate DSF signature: 'D', 'S', 'D', ' ' (includes 1 space)
-        guard data.count >= 28,
-              data[0] == 0x44, data[1] == 0x53, data[2] == 0x44, data[3] == 0x20 else {
-            throw AudioParseError.unsupportedFormat
-        }
-
-        // Read DSF header (little-endian) with safe byte-by-byte reading
-        let chunkSize = readLittleEndianUInt64(from: data, offset: 4)
-        let totalFileSize = readLittleEndianUInt64(from: data, offset: 12)
-        let metadataPointer = readLittleEndianUInt64(from: data, offset: 20)
-
-        print("📊 DSF Header Analysis for \(url.lastPathComponent):")
-        print("   Chunk Size: \(chunkSize)")
-        print("   Total File Size: \(totalFileSize)")
-        print("   Metadata Pointer: \(metadataPointer)")
-
-        // Parse format chunk to get sample rate and channels
-        var sampleRate = 0
-        var channels = 0
-
-        // Look for fmt chunk after DSD chunk (at offset 28)
-        if data.count >= 52 &&
-           data[28] == 0x66 && data[29] == 0x6D && data[30] == 0x74 && data[31] == 0x20 { // "fmt "
-
-            let fmtChunkSize = readLittleEndianUInt64(from: data, offset: 32)
-
-            if fmtChunkSize >= 52 {
-                let formatVersion = readLittleEndianUInt32(from: data, offset: 40)
-                let formatId = readLittleEndianUInt32(from: data, offset: 44)
-                let channelType = readLittleEndianUInt32(from: data, offset: 48)
-                let channelNum = readLittleEndianUInt32(from: data, offset: 52)
-                let sampleFrequency = readLittleEndianUInt32(from: data, offset: 56)
-
-                sampleRate = Int(sampleFrequency)
-                channels = Int(channelNum)
-
-                print("   Format Version: \(formatVersion)")
-                print("   Format ID: \(formatId)")
-                print("   Channel Type: \(channelType)")
-                print("   Channels: \(channels)")
-                print("   Sample Rate: \(sampleRate) Hz")
-            }
-        }
-
-        // Parse ID3v2 metadata if metadata pointer is valid
+        // Parse ID3v2 metadata if present
         var title: String?
         var artist: String?
         var album: String?
@@ -5011,29 +4915,19 @@ class AudioMetadataParser {
         var genre: String?
         var bpm: Double?
 
-        if metadataPointer > 0 && metadataPointer < data.count {
-            let metadataOffset = Int(metadataPointer)
+        if let id3Data = info.id3Data {
+            let parsedTags = parseID3v2Tags(from: id3Data)
 
-            // Check for ID3v2 signature at metadata pointer
-            if data.count >= metadataOffset + 10 &&
-               data[metadataOffset] == 0x49 && data[metadataOffset + 1] == 0x44 && data[metadataOffset + 2] == 0x33 { // "ID3"
-
-                print("🏷️ Found ID3v2 tag at offset \(metadataOffset)")
-
-                let id3Data = data.subdata(in: metadataOffset..<data.count)
-                let parsedTags = parseID3v2Tags(from: id3Data)
-
-                title = parsedTags.title
-                artist = parsedTags.artist
-                album = parsedTags.album
-                albumArtist = parsedTags.albumArtist
-                trackNumber = parsedTags.trackNumber
-                discNumber = parsedTags.discNumber
-                year = parsedTags.year
-                hasEmbeddedArt = parsedTags.hasArtwork
-                genre = parsedTags.genre
-                bpm = parsedTags.bpm
-            }
+            title = parsedTags.title
+            artist = parsedTags.artist
+            album = parsedTags.album
+            albumArtist = parsedTags.albumArtist
+            trackNumber = parsedTags.trackNumber
+            discNumber = parsedTags.discNumber
+            year = parsedTags.year
+            hasEmbeddedArt = parsedTags.hasArtwork
+            genre = parsedTags.genre
+            bpm = parsedTags.bpm
         }
 
         return (
@@ -5275,4 +5169,201 @@ enum AudioParseError: Error {
     /// Distinct from a parse failure: callers skip the file without recording
     /// a scan failure, so the scan still completes successfully.
     case unplayableFormat
+}
+
+// MARK: - Header-Only Audio Metadata Reader (Ported from upstream 1.3.1)
+
+enum AudioFileHeaderReader {
+    struct FLACHeaderBlocks: Sendable {
+        let streamInfo: Data?
+        let vorbisComment: Data?
+        let pictureBlock: Data?
+        let hasEmbeddedArt: Bool
+    }
+
+    struct DSFHeaderInfo: Sendable {
+        let sampleRate: Int
+        let channels: Int
+        let id3Data: Data?
+    }
+
+    static func readCoordinated<T>(at url: URL, _ body: (URL) throws -> T) throws -> T {
+        var coordinationError: NSError?
+        var bodyResult: Result<T, Error>?
+        let coordinator = NSFileCoordinator()
+
+        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinationError) { readingURL in
+            bodyResult = Result { try body(readingURL) }
+        }
+
+        if let coordinationError {
+            throw coordinationError
+        }
+        guard let bodyResult else {
+            throw AudioParseError.fileNotReadable
+        }
+        return try bodyResult.get()
+    }
+
+    static func readFLACMetadataBlocks(
+        from url: URL,
+        includePicture: Bool,
+        maxVorbisBytes: Int = 4 * 1024 * 1024,
+        maxPictureBytes: Int = 25 * 1024 * 1024
+    ) throws -> FLACHeaderBlocks {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+
+        let fileSize = try handle.seekToEnd()
+        guard fileSize >= 42 else { throw AudioParseError.invalidFile }
+        try handle.seek(toOffset: 0)
+
+        guard let sig = try handle.read(upToCount: 4), sig.count == 4 else {
+            throw AudioParseError.invalidFile
+        }
+
+        var currentOffset: UInt64 = 4
+        if sig[0] == 0x49 && sig[1] == 0x44 && sig[2] == 0x33 { // "ID3" prefix before fLaC
+            guard let id3Rest = try handle.read(upToCount: 6), id3Rest.count == 6 else {
+                throw AudioParseError.invalidFile
+            }
+            let tagSize = UInt64(
+                (UInt32(id3Rest[2]) << 21) |
+                (UInt32(id3Rest[3]) << 14) |
+                (UInt32(id3Rest[4]) << 7) |
+                UInt32(id3Rest[5])
+            )
+            let flacOffset = 10 + tagSize
+            guard flacOffset + 4 <= fileSize else { throw AudioParseError.invalidFile }
+            try handle.seek(toOffset: flacOffset)
+            guard let flacSig = try handle.read(upToCount: 4),
+                  flacSig == Data([0x66, 0x4C, 0x61, 0x43]) else {
+                throw AudioParseError.invalidFile
+            }
+            currentOffset = flacOffset + 4
+        } else if sig != Data([0x66, 0x4C, 0x61, 0x43]) { // "fLaC"
+            throw AudioParseError.invalidFile
+        }
+
+        var streamInfo: Data?
+        var vorbisComment: Data?
+        var pictureBlock: Data?
+        var hasEmbeddedArt = false
+
+        var blockCount = 0
+        while currentOffset + 4 <= fileSize && blockCount < 512 {
+            blockCount += 1
+            guard let header = try handle.read(upToCount: 4), header.count == 4 else { break }
+            currentOffset += 4
+
+            let isLast = (header[0] & 0x80) != 0
+            let blockType = header[0] & 0x7F
+            let blockSize = Int(header[1]) << 16 | Int(header[2]) << 8 | Int(header[3])
+
+            let nextOffset = currentOffset + UInt64(blockSize)
+            guard nextOffset <= fileSize else { break }
+
+            if blockType == 0 && streamInfo == nil && blockSize >= 18 && blockSize <= 1024 {
+                streamInfo = try handle.read(upToCount: blockSize)
+            } else if blockType == 4 && vorbisComment == nil && blockSize > 0 && blockSize <= maxVorbisBytes {
+                vorbisComment = try handle.read(upToCount: blockSize)
+            } else if blockType == 6 {
+                hasEmbeddedArt = true
+                if includePicture && pictureBlock == nil && blockSize > 0 && blockSize <= maxPictureBytes {
+                    pictureBlock = try handle.read(upToCount: blockSize)
+                } else {
+                    try handle.seek(toOffset: nextOffset)
+                }
+            } else {
+                try handle.seek(toOffset: nextOffset)
+            }
+
+            currentOffset = nextOffset
+            if isLast { break }
+        }
+
+        return FLACHeaderBlocks(
+            streamInfo: streamInfo,
+            vorbisComment: vorbisComment,
+            pictureBlock: pictureBlock,
+            hasEmbeddedArt: hasEmbeddedArt
+        )
+    }
+
+    static func readDSFHeaderAndID3(
+        from url: URL,
+        maxID3Bytes: Int = 25 * 1024 * 1024
+    ) throws -> DSFHeaderInfo {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+
+        let fileSize = try handle.seekToEnd()
+        guard fileSize >= 28 else { throw AudioParseError.unsupportedFormat }
+        try handle.seek(toOffset: 0)
+
+        guard let header = try handle.read(upToCount: 92), header.count >= 28 else {
+            throw AudioParseError.unsupportedFormat
+        }
+        guard header[0] == 0x44, header[1] == 0x53, header[2] == 0x44, header[3] == 0x20 else { // "DSD "
+            throw AudioParseError.unsupportedFormat
+        }
+
+        let metadataPointer = readLittleEndianUInt64(header, offset: 20)
+        var sampleRate = 0
+        var channels = 0
+
+        if header.count >= 60 &&
+           header[28] == 0x66 && header[29] == 0x6D && header[30] == 0x74 && header[31] == 0x20 { // "fmt "
+            let fmtChunkSize = readLittleEndianUInt64(header, offset: 32)
+            if fmtChunkSize >= 52 {
+                channels = Int(readLittleEndianUInt32(header, offset: 52))
+                sampleRate = Int(readLittleEndianUInt32(header, offset: 56))
+            }
+        }
+
+        var id3Data: Data?
+        if metadataPointer > 0 && metadataPointer + 10 <= fileSize {
+            try handle.seek(toOffset: metadataPointer)
+            if let id3Header = try handle.read(upToCount: 10),
+               id3Header.count == 10,
+               id3Header[0] == 0x49, id3Header[1] == 0x44, id3Header[2] == 0x33 { // "ID3"
+                let tagSize = Int(
+                    (UInt32(id3Header[6]) << 21) |
+                    (UInt32(id3Header[7]) << 14) |
+                    (UInt32(id3Header[8]) << 7) |
+                    UInt32(id3Header[9])
+                )
+                let bodySize = min(max(tagSize, 0), max(0, maxID3Bytes - 10))
+                var tag = Data()
+                tag.reserveCapacity(10 + bodySize)
+                tag.append(id3Header)
+                if bodySize > 0, let body = try handle.read(upToCount: bodySize) {
+                    tag.append(body)
+                }
+                id3Data = tag
+            }
+        }
+
+        return DSFHeaderInfo(sampleRate: sampleRate, channels: channels, id3Data: id3Data)
+    }
+
+    private static func readLittleEndianUInt64(_ data: Data, offset: Int) -> UInt64 {
+        guard offset >= 0 && offset + 8 <= data.count else { return 0 }
+        return UInt64(data[offset]) |
+               (UInt64(data[offset + 1]) << 8) |
+               (UInt64(data[offset + 2]) << 16) |
+               (UInt64(data[offset + 3]) << 24) |
+               (UInt64(data[offset + 4]) << 32) |
+               (UInt64(data[offset + 5]) << 40) |
+               (UInt64(data[offset + 6]) << 48) |
+               (UInt64(data[offset + 7]) << 56)
+    }
+
+    private static func readLittleEndianUInt32(_ data: Data, offset: Int) -> UInt32 {
+        guard offset >= 0 && offset + 4 <= data.count else { return 0 }
+        return UInt32(data[offset]) |
+               (UInt32(data[offset + 1]) << 8) |
+               (UInt32(data[offset + 2]) << 16) |
+               (UInt32(data[offset + 3]) << 24)
+    }
 }

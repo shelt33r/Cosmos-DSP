@@ -514,7 +514,7 @@ class ArtworkManager: ObservableObject {
             let thumbnail = await loadThumbnailFromDisk(artworkHash: artworkHash, maxPixelSize: maxPixelSize)
             Perf.end("Thumbnail miss (disk)", signpost)
             if let thumbnail {
-                thumbnailCache.setObject(thumbnail, forKey: key)
+                cacheThumbnail(thumbnail, forKey: key)
                 return thumbnail
             }
         }
@@ -524,8 +524,14 @@ class ArtworkManager: ObservableObject {
         defer { Perf.end("Thumbnail miss (extract)", signpost) }
         guard let fullImage = await getArtwork(for: track) else { return nil }
         let thumbnail = await Self.downsampledOffMain(fullImage, maxPixelSize: maxPixelSize)
-        thumbnailCache.setObject(thumbnail, forKey: key)
+        cacheThumbnail(thumbnail, forKey: key)
         return thumbnail
+    }
+
+    private func cacheThumbnail(_ image: UIImage, forKey key: NSString) {
+        let cost = image.cgImage.map { $0.bytesPerRow * $0.height }
+            ?? Int(image.size.width * image.scale * image.size.height * image.scale * 4)
+        thumbnailCache.setObject(image, forKey: key, cost: max(cost, 1))
     }
 
     private nonisolated func loadThumbnailFromDisk(artworkHash: String, maxPixelSize: CGFloat) async -> UIImage? {
@@ -538,6 +544,25 @@ class ArtworkManager: ObservableObject {
     /// Ceiling for artwork kept in memory or written to the disk cache; big
     /// enough for the full-screen player, ~10-30x smaller than raw embedded art
     private nonisolated static let maxFullArtworkPixelSize: CGFloat = 1024
+
+    /// Downsamples compressed image bytes directly via ImageIO without ever
+    /// allocating an uncompressed full-resolution bitmap (e.g. 4000x4000 = 64 MB).
+    nonisolated static func downsampledImage(from data: Data, maxPixelSize: CGFloat) -> UIImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else {
+            return UIImage(data: data)
+        }
+        let thumbnailOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else {
+            return UIImage(data: data)
+        }
+        return UIImage(cgImage: cgImage)
+    }
 
     private nonisolated static func downsampledImage(at url: URL, maxPixelSize: CGFloat) -> UIImage? {
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -788,7 +813,8 @@ class ArtworkManager: ObservableObject {
             let audioFile = try AudioFile(readingPropertiesAndMetadataFrom: url)
             let pictures = audioFile.metadata.attachedPictures
             let preferred = pictures.first(where: { $0.type == .frontCover }) ?? pictures.first
-            guard let preferred, let image = UIImage(data: preferred.imageData) else {
+            guard let preferred,
+              let image = Self.downsampledImage(from: preferred.imageData, maxPixelSize: Self.maxFullArtworkPixelSize) else {
                 return nil
             }
             return image
@@ -810,7 +836,7 @@ class ArtworkManager: ObservableObject {
                         if item.commonKey == .commonKeyArtwork {
                             do {
                                 if let data = try await item.load(.dataValue),
-                                   let image = UIImage(data: data) {
+                                   let image = Self.downsampledImage(from: data, maxPixelSize: Self.maxFullArtworkPixelSize) {
                                     continuation.resume(returning: image)
                                     return
                                 }
@@ -907,7 +933,7 @@ class ArtworkManager: ObservableObject {
 
         // Extract picture data
         let pictureData = data.subdata(in: pos..<pos + pictureLength)
-        return UIImage(data: pictureData)
+        return downsampledImage(from: pictureData, maxPixelSize: maxFullArtworkPixelSize)
     }
 
     // MARK: - M4A/AAC Artwork Extraction
@@ -929,7 +955,7 @@ class ArtworkManager: ObservableObject {
 
             for item in commonMetadata where item.commonKey == .commonKeyArtwork {
                 if let data = try await item.load(.dataValue),
-                   let image = UIImage(data: data) {
+                   let image = Self.downsampledImage(from: data, maxPixelSize: Self.maxFullArtworkPixelSize) {
                     print("🎨 Extracted artwork via AVAsset: \(url.lastPathComponent)")
                     return image
                 }
@@ -976,7 +1002,7 @@ class ArtworkManager: ObservableObject {
                     let endOffset = endRange.upperBound
                     let imageData = data.subdata(in: startOffset..<endOffset)
 
-                    if let image = UIImage(data: imageData) {
+                    if let image = Self.downsampledImage(from: imageData, maxPixelSize: Self.maxFullArtworkPixelSize) {
                         print("🎨 Extracted JPEG artwork from DSD file (binary search): \(url.lastPathComponent)")
                         return image
                     }
@@ -993,7 +1019,7 @@ class ArtworkManager: ObservableObject {
                     let endOffset = endRange.upperBound + 4 // Include CRC after IEND
                     let imageData = data.subdata(in: startOffset..<min(endOffset, data.count))
 
-                    if let image = UIImage(data: imageData) {
+                    if let image = Self.downsampledImage(from: imageData, maxPixelSize: Self.maxFullArtworkPixelSize) {
                         print("🎨 Extracted PNG artwork from DSD file (binary search): \(url.lastPathComponent)")
                         return image
                     }
@@ -1118,7 +1144,7 @@ class ArtworkManager: ObservableObject {
 
                 let imageData = frameData.subdata(in: frameOffset..<frameData.count)
 
-                if let image = UIImage(data: imageData) {
+                if let image = Self.downsampledImage(from: imageData, maxPixelSize: Self.maxFullArtworkPixelSize) {
                     print("✅ Successfully extracted artwork from ID3v2 APIC frame: \(filename)")
                     return image
                 } else {
@@ -1163,7 +1189,8 @@ class ArtworkManager: ObservableObject {
             let audioFile = try AudioFile(readingPropertiesAndMetadataFrom: url)
             let pictures = audioFile.metadata.attachedPictures
             let preferred = pictures.first(where: { $0.type == .frontCover }) ?? pictures.first
-            if let preferred, let image = UIImage(data: preferred.imageData) {
+            if let preferred,
+               let image = Self.downsampledImage(from: preferred.imageData, maxPixelSize: Self.maxFullArtworkPixelSize) {
                 print("✅ Extracted artwork via SFBAudioEngine metadata: \(url.lastPathComponent) (\(preferred.imageData.count) bytes)")
                 return image
             }
@@ -1364,7 +1391,7 @@ class ArtworkManager: ObservableObject {
         // Extract picture data
         let pictureData = data.subdata(in: offset..<offset + actualPictureLength)
 
-        if let image = UIImage(data: pictureData) {
+        if let image = Self.downsampledImage(from: pictureData, maxPixelSize: Self.maxFullArtworkPixelSize) {
             print("✅ Successfully extracted \(mimeType) artwork from Vorbis comments: \(filename)")
             return image
         } else {

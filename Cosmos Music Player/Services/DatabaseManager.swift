@@ -287,22 +287,21 @@ class DatabaseManager: @unchecked Sendable {
             try db.execute(sql: "PRAGMA foreign_keys = ON")
         }
 
-        dbWriter = try DatabasePool(path: databaseURL.path, configuration: configuration)
-        databaseInitializationFailureDescription = nil
-
-        // The startup migrations below write to the app-group database. Ask
-        // for time to finish them, so a launch that iOS backgrounds straight
-        // away is not suspended - and killed with 0xdead10cc - mid-transaction.
-        // First access happens on the main thread at launch, which is where
-        // every crash report caught it; off-main callers simply go without.
-        let migrationTask: UIBackgroundTaskIdentifier = Thread.isMainThread
-            ? MainActor.assumeIsolated { UIApplication.shared.beginBackgroundTask(withName: "DatabaseMigrations") }
-            : .invalid
+        // Opening DatabasePool itself runs SQLite WAL recovery and acquires
+        // file locks, and the startup migrations below write to it. Ask iOS
+        // for background time BEFORE opening the pool so a launch that
+        // backgrounds or suspends immediately is not killed with 0xdead10cc.
+        let startupTaskToken: MainActorBackgroundTaskToken? = Thread.isMainThread
+            ? MainActor.assumeIsolated { MainActorBackgroundTaskToken(name: "DatabaseStartup") }
+            : nil
         defer {
-            if migrationTask != .invalid {
-                MainActor.assumeIsolated { UIApplication.shared.endBackgroundTask(migrationTask) }
+            if let startupTaskToken {
+                MainActor.assumeIsolated { startupTaskToken.end() }
             }
         }
+
+        dbWriter = try DatabasePool(path: databaseURL.path, configuration: configuration)
+        databaseInitializationFailureDescription = nil
 
         let migrationSignpost = Perf.begin("Database startup migrations")
         defer { Perf.end("Database startup migrations", migrationSignpost) }
@@ -3396,9 +3395,9 @@ final class DatabaseSuspensionCoordinator {
         // The database is not kept alive for the scan instead: it lives in the
         // app group container, and a held SQLite lock at suspension is the
         // 0xdead10cc kill this whole class exists to prevent.
-        if shouldSuspend, LibraryIndexer.shared.isIndexing {
+        if shouldSuspend, let indexer = LibraryIndexer.sharedIfInitialized, indexer.isIndexing {
             print("⏸️ Stopping the library scan before suspending the database")
-            LibraryIndexer.shared.stop()
+            indexer.stop()
         }
 
         NotificationCenter.default.post(
@@ -3435,6 +3434,42 @@ final class DatabaseSuspensionCoordinator {
     /// lost by waiting for the app to come back to the foreground.
     fileprivate func resumeScanIfAppropriate() {
         guard !isSuspended, !isInBackground else { return }
-        LibraryIndexer.shared.resumeInterruptedScan()
+        LibraryIndexer.sharedIfInitialized?.resumeInterruptedScan()
+    }
+}
+/// Idempotent `UIBackgroundTaskIdentifier` wrapper whose expiration handler
+/// always ends the task cleanly on the main actor.
+@MainActor
+final class MainActorBackgroundTaskToken {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+    private var onExpire: (@MainActor () -> Void)?
+
+    var isValid: Bool { identifier != .invalid }
+
+    init(name: String, onExpire: (@MainActor () -> Void)? = nil) {
+        self.onExpire = onExpire
+        self.identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            Task { @MainActor in
+                self?.expire()
+            }
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        onExpire = nil
+        let id = identifier
+        identifier = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+
+    private func expire() {
+        guard identifier != .invalid else { return }
+        let callback = onExpire
+        onExpire = nil
+        let id = identifier
+        identifier = .invalid
+        callback?()
+        UIApplication.shared.endBackgroundTask(id)
     }
 }

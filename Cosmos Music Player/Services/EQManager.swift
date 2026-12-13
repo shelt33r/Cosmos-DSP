@@ -23,6 +23,7 @@ class EQManager: ObservableObject {
 
     @Published var isEnabled: Bool = false {
         didSet {
+            guard !isLoadingSettings else { return }
             if isEnabled != oldValue {
                 applyEQSettings()
                 saveSettings()
@@ -32,6 +33,7 @@ class EQManager: ObservableObject {
 
     @Published var currentPreset: EQPreset? {
         didSet {
+            guard !isLoadingSettings else { return }
             if currentPreset?.id != oldValue?.id {
                 applyEQSettings()
                 saveSettings()
@@ -41,6 +43,7 @@ class EQManager: ObservableObject {
 
     @Published var globalGain: Double = 0.0 {
         didSet {
+            guard !isLoadingSettings else { return }
             if abs(globalGain - oldValue) > 0.01 {
                 applyGlobalGain()
                 saveSettings()
@@ -63,6 +66,9 @@ class EQManager: ObservableObject {
     let databaseManager = DatabaseManager.shared
     private var audioEngine: AVAudioEngine?
     private var eqNode: AVAudioUnitEQ?
+    private var isLoadingSettings = false
+    private var latestSettingsToSave: EQSettings?
+    private var saveSettingsTask: Task<Void, Never>?
 
     /// Where the live node sits in the native graph, remembered so a rebuilt
     /// node can be put back exactly where the old one was.
@@ -550,19 +556,18 @@ class EQManager: ObservableObject {
         Task {
             do {
                 if let settings = try await databaseManager.getEQSettings() {
+                    var loadedPreset: EQPreset?
+                    if let activePresetId = settings.activePresetId {
+                        loadedPreset = try? await databaseManager.getEQPreset(id: activePresetId)
+                    }
                     await MainActor.run {
+                        self.isLoadingSettings = true
                         self.isEnabled = settings.isEnabled
                         self.globalGain = settings.globalGain
-                        if let activePresetId = settings.activePresetId {
-                            // Load the active preset
-                            Task {
-                                if let preset = try? await self.databaseManager.getEQPreset(id: activePresetId) {
-                                    await MainActor.run {
-                                        self.currentPreset = preset
-                                    }
-                                }
-                            }
-                        }
+                        self.currentPreset = loadedPreset
+                        self.isLoadingSettings = false
+                        self.applyEQSettings()
+                        self.applyGlobalGain()
                     }
                 } else {
                     // Create default settings
@@ -581,18 +586,23 @@ class EQManager: ObservableObject {
     }
 
     private func saveSettings() {
-        Task {
-            do {
-                let settings = EQSettings(
-                    isEnabled: self.isEnabled,
-                    activePresetId: self.currentPreset?.id,
-                    globalGain: self.globalGain,
-                    updatedAt: Int64(Date().timeIntervalSince1970)
-                )
-                try await databaseManager.saveEQSettings(settings)
-            } catch {
-                print("❌ Failed to save EQ settings: \(error)")
+        latestSettingsToSave = EQSettings(
+            isEnabled: isEnabled,
+            activePresetId: currentPreset?.id,
+            globalGain: globalGain,
+            updatedAt: Int64(Date().timeIntervalSince1970)
+        )
+        guard saveSettingsTask == nil else { return }
+        saveSettingsTask = Task { [weak self] in
+            while let self, let settings = self.latestSettingsToSave {
+                self.latestSettingsToSave = nil
+                do {
+                    try await self.databaseManager.saveEQSettings(settings)
+                } catch {
+                    print("❌ Failed to save EQ settings: \(error)")
+                }
             }
+            self?.saveSettingsTask = nil
         }
     }
 
