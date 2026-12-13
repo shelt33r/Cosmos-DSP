@@ -600,12 +600,17 @@ struct PlayerView: View {
                 .accessibilityLabel(Localized.audioOutput)
 
             Button {
-                showDSPSheet = true
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
+                    showDSPSheet = true
+                }
             } label: {
                 bottomRowIcon(systemImage: "dial.medium", isSelected: showDSPSheet)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: showDSPSheet)
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
+            .accessibilityLabel("DSP")
+            .accessibilityAddTraits(showDSPSheet ? .isSelected : [])
 
             panelButton(.queue, systemImage: "list.bullet", label: Localized.upNext)
         }
