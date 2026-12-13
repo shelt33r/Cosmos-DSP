@@ -309,7 +309,7 @@ final class DSPAudioEngineManager: ObservableObject {
         )
         AudioUnitSetParameter(
             peakLimiter.audioUnit,
-            kLimiterParam_ReleaseTime,
+            kLimiterParam_DecayTime,
             kAudioUnitScope_Global,
             0,
             0.1,

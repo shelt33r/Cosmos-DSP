@@ -554,36 +554,19 @@ private struct FoldableDisplayDetector: ViewModifier {
         content
             .environment(\.isFoldableDisplay, isFoldable)
             .environment(\.foldRunsDown, foldRunsDown)
-            .onGeometryChange(for: Bool.self) { proxy in
-                if #available(iOS 27.1, *) {
-                    return proxy.reservedRegions(kind: .division, options: .includeInactive)
-                        .contains { $0.frame.height > $0.frame.width }
-                }
-                return false
+            .onGeometryChange(for: Bool.self) { _ in
+                false
             } action: { foldRunsDown = $0 }
             .environment(\.trailingOcclusion, trailingOcclusion)
-            .onGeometryChange(for: Bool.self) { proxy in
-                if #available(iOS 27.1, *) {
-                    return !proxy.reservedRegions(kind: .division, options: .includeInactive).isEmpty
-                }
-                return false
+            .onGeometryChange(for: Bool.self) { _ in
+                false
             } action: { isFoldable = $0 }
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                if #available(iOS 27.1, *) {
-                    return Self.trailingOcclusion(in: proxy)
-                }
-                return 0
+            .onGeometryChange(for: CGFloat.self) { _ in
+                0
             } action: { trailingOcclusion = $0 }
             #if DEBUG
-            .onGeometryChange(for: String.self) { proxy in
-                var lines = ["size \(proxy.size) safe \(proxy.safeAreaInsets)"]
-                if #available(iOS 27.1, *) {
-                    for kind in [ReservedRegion.Kind.occlusion, .division] {
-                        for region in proxy.reservedRegions(kind: kind, options: .includeInactive, layoutDirectionBehavior: .fixed) {
-                            lines.append("\(kind == .occlusion ? "occlusion" : "division") frame \(region.frame) margins \(region.margins) active \(region.isActive)")
-                        }
-                    }
-                }
+            .onGeometryChange(for: String.self) { _ in
+                var lines = ["size \($0.size) safe \($0.safeAreaInsets)"]
                 return lines.joined(separator: " | ")
             } action: { print("🧭 [Layout] \($0)") }
             #endif

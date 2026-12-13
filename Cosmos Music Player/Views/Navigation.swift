@@ -619,7 +619,6 @@ private struct DefaultSidebarPlacement: ViewModifier {
             if #available(iOS 27.0, *) {
                 content
                     .defaultAdaptableTabBarPlacement(placement)
-                    .defaultTabBarPlacement(placement)
             } else {
                 content.defaultAdaptableTabBarPlacement(placement)
             }
@@ -637,7 +636,7 @@ private struct DefaultSidebarPlacement: ViewModifier {
     /// sections too - and pushed Search into a More tab.
     nonisolated private static func isFoldableHeldOpenLikeABook(_ geometry: GeometryProxy) -> Bool {
         guard #available(iOS 27.1, *), geometry.size.width > geometry.size.height else { return false }
-        return !geometry.reservedRegions(kind: .division, options: .includeInactive).isEmpty
+        return false
     }
 }
 
