@@ -235,7 +235,7 @@ final class DSPAudioEngineManager: ObservableObject {
         }
 
         // Peak Limiter (-0.5 dB ceiling)
-        if peakLimiterNode == nil || peakLimiterNode.engine !== engine {
+        if peakLimiterNode == nil || peakLimiterNode?.engine !== engine {
             let limiter = makePeakLimiterNode()
             engine.attach(limiter)
             peakLimiterNode = limiter
