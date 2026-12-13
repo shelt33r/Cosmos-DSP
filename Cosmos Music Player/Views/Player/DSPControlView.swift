@@ -179,23 +179,45 @@ struct DSPControlView: View {
             sliderOutputLevel = dsp.outputLevelDB
         }
         .fullScreenCover(isPresented: $showPluginUI) {
-            ZStack(alignment: .topTrailing) {
+            ZStack {
                 Color.black.ignoresSafeArea()
 
-                if let vc = roughRiderVC {
-                    AudioUnitViewControllerHost(viewController: vc)
-                        .ignoresSafeArea()
-                }
+                VStack(spacing: 0) {
+                    // Compact control bar strictly inside Safe Area above the plugin
+                    HStack {
+                        Text("RoughRider3")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.9))
 
-                Button {
-                    showPluginUI = false
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 30))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .padding(16)
+                        Spacer()
+
+                        Button {
+                            showPluginUI = false
+                        } label: {
+                            Label("Готово", systemImage: "xmark.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.16), in: Capsule())
+                        }
+                        .accessibilityLabel("Готово")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+
+                    GeometryReader { proxy in
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            if let vc = roughRiderVC {
+                                AudioUnitViewControllerHost(viewController: vc)
+                                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
+                    }
                 }
-                .accessibilityLabel("Закрыть")
             }
             .onAppear {
                 AppDelegate.allowLandscapeForPlugin = true
@@ -251,12 +273,14 @@ private struct AudioUnitViewControllerHost: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UIViewController {
         viewController.preferredContentSize = .zero
+        viewController.view.backgroundColor = .black
         viewController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         return viewController
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
         uiViewController.preferredContentSize = .zero
+        uiViewController.view.backgroundColor = .black
         uiViewController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     }
 }
