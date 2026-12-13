@@ -23,7 +23,7 @@ PlayerNode -> AVAudioUnitVarispeed -> AUv3 RoughRider3 -> EQ -> Peak Limiter (-0
 ### Local Library & Lyrics
 
 - **Supported Formats:** FLAC, MP3, WAV, M4A, AAC, Opus, Ogg Vorbis, DSD (DSF/DFF).
-- **Entitlement-Free Local Import:** native file and folder import directly into the app sandbox (`On My iPhone -> Cosmos DSP`) with no dependency on iCloud, App Groups, or paid entitlements.
+- **Sideload-Friendly Library Import:** one-tap shortcut to the app's folder (`On My iPhone → CosmosDSP`) in the Files app, automatic library scanning on foreground return, and direct import via the iOS Share Sheet (**Share → CosmosDSP**).
 - **`.lrc` Lyrics Editor & Importer:** edit lyrics in-app, import `.lrc` files, and insert `[mm:ss.xx]` timestamps on the fly during playback.
 - **Track Number Sorting:** sort tracks by disc & track number (**Track Number**), date added, title, artist, or file size.
 
