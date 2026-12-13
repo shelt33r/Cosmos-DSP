@@ -565,10 +565,10 @@ private struct FoldableDisplayDetector: ViewModifier {
                 0
             } action: { trailingOcclusion = $0 }
             #if DEBUG
-            .onGeometryChange(for: String.self) { _ in
-                var lines = ["size \($0.size) safe \($0.safeAreaInsets)"]
+            .onGeometryChange(for: String.self) { geo in
+                var lines = ["size \(geo.size) safe \(geo.safeAreaInsets)"]
                 return lines.joined(separator: " | ")
-            } action: { print("🧭 [Layout] \($0)") }
+            } action: { print("🧭 [Layout] \(geo)") }
             #endif
     }
 
