@@ -310,6 +310,8 @@ class HybridMusicAPIService: ObservableObject, @unchecked Sendable {
     /// The artist page's information. `albumHints` are the library's album
     /// titles by this artist; they pick the right one of several namesakes.
     func searchArtist(name: String, albumHints: [String] = []) async throws -> UnifiedArtist? {
+        // Background artist metadata/photo fetches disabled to save battery and data.
+        return nil
         print("🎵 Hybrid: Searching for artist: \(name)")
 
         let cachedArtist = getCachedArtist(name: name)
@@ -358,6 +360,7 @@ class HybridMusicAPIService: ObservableObject, @unchecked Sendable {
     /// (ArtistCorrections): the cache expires after a month and was then
     /// rebuilt from scratch, bringing the rejected namesake back.
     func searchAlternativeArtist(name: String, current: UnifiedArtist?, albumHints: [String] = []) async throws -> UnifiedArtist? {
+        return nil
         print("🔄 Hybrid: Searching for alternative artist: \(name), avoiding source: \(current?.source.rawValue ?? "none")")
         guard let current else { return try await searchArtist(name: name, albumHints: albumHints) }
         let found = try await findAlternativeArtist(name: name, current: current, albumHints: albumHints)
@@ -419,6 +422,7 @@ class HybridMusicAPIService: ObservableObject, @unchecked Sendable {
 
     // Search for similar/alternative artist names
     func searchSimilarArtist(originalName: String, current: UnifiedArtist?) async throws -> UnifiedArtist? {
+        return nil
         print("🔍 Hybrid: Searching for similar artist names for: \(originalName)")
 
         // Generate variations of the artist name

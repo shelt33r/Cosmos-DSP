@@ -160,6 +160,8 @@ class DiscogsAPIService: ObservableObject, @unchecked Sendable {
     // MARK: - Public API
     
     func searchArtist(name: String) async throws -> DiscogsArtist? {
+        // Background artist metadata fetches disabled to save battery and data.
+        return nil
         print("🎵 Discogs: Searching for artist: \(name)")
         
         // Check cache first
@@ -191,6 +193,8 @@ class DiscogsAPIService: ObservableObject, @unchecked Sendable {
     /// An artist by Discogs id, as MusicBrainz links it. Going by id avoids
     /// a name search picking a namesake.
     func artist(id: Int) async throws -> DiscogsArtist {
+        // Background artist metadata fetches disabled to save battery and data.
+        throw URLError(.notConnectedToInternet)
         let cacheName = "id:\(id)"
         if let cached = getCachedArtist(name: cacheName), !cached.isExpired {
             return cached.discogsArtist

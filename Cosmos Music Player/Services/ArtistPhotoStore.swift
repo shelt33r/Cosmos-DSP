@@ -58,6 +58,9 @@ actor ArtistPhotoStore {
     /// does: they tell namesakes apart, and the lookup it caches is the one
     /// the page will show later.
     func photo(for name: String, artistId: Int64?) async -> UIImage? {
+        // Background artist photo fetches disabled to save battery and data;
+        // only local file/folder artwork is shown.
+        return nil
         if let cached = cachedPhoto(for: name) { return cached }
         let key = key(for: name)
         guard !missing.contains(key) else { return nil }
