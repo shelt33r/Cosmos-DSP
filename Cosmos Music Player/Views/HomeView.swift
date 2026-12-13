@@ -243,21 +243,7 @@ struct HomeView: View {
 
     private var startItems: [StartItem] {
         let capacity = startColumns * 3 * startPages
-        var items = startSources.map(StartItem.source) + startTracks.map(StartItem.song)
-        // A small library has fewer songs than tiles: albums and artists
-        // fill the rest, so every page is a full grid.
-        if items.count < capacity {
-            var routes = Set(startSources.map(\.route))
-            let fillers = recentlyAdded.map { StartSource(route: .album(id: $0.id), kind: .album($0)) }
-                + recentlyPlayed.map { StartSource(route: .album(id: $0.id), kind: .album($0)) }
-                + topArtists.map { StartSource(route: .artist(id: $0.id, name: $0.artist.name), kind: .artist($0)) }
-            for filler in fillers where items.count < capacity && routes.insert(filler.route).inserted {
-                items.append(.source(filler))
-            }
-        }
-        // Whole columns only: a part-filled last column is dropped.
-        let whole = items.count >= capacity ? capacity : items.count - items.count % 3
-        return Array(items.prefix(max(whole, min(items.count, 3))))
+        return Array(startTracks.prefix(capacity)).map(StartItem.song)
     }
 
     struct ShelfArtist: Identifiable {
