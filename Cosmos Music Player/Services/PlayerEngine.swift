@@ -5735,7 +5735,9 @@ class PlayerEngine: NSObject, ObservableObject {
         stopPlaybackTimer()
         sfbAudioManager.setBackgroundPolling(true)
         dspSuspendForBackground()
-        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.050)
+        DispatchQueue.global(qos: .utility).async {
+            try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.050)
+        }
         print("⏸️ Suspended UI timers for background")
     }
 
@@ -5747,7 +5749,9 @@ class PlayerEngine: NSObject, ObservableObject {
             startPlaybackTimer()
         }
         dspResumeForForeground()
-        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.023)
+        DispatchQueue.global(qos: .utility).async {
+            try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.023)
+        }
         print("▶️ Resumed UI timers for foreground")
     }
 

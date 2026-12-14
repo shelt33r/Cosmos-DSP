@@ -156,7 +156,6 @@ struct PlayerView: View {
             ZStack {
                 PlayerBackdrop(palette: palette, artwork: currentArtwork)
                     .ignoresSafeArea()
-                    .drawingGroup()
 
                 if let track = playerEngine.currentTrack {
                     if wide {

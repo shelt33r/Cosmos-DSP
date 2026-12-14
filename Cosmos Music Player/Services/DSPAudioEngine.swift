@@ -593,31 +593,18 @@ final class DSPAudioEngineManager: ObservableObject {
     // MARK: - Background/Foreground Optimization
 
     func optimizeForBackground() {
-        // Increase buffer size for background stability
-        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.100)
-
-        // Do NOT force-bypass eqNode, RoughRider3, or PeakLimiter in background:
-        // EQ, compression, and -0.5 dB anti-clip protection stay active while
-        // the screen is locked.
-
+        // Do NOT force-bypass eqNode, RoughRider3, or PeakLimiter in background
+        // and do NOT block the main thread with synchronous IO buffer or AUv3
+        // XPC calls here. IO buffer duration is adjusted asynchronously in PlayerEngine.
         print("🔒 DSP Audio Engine optimized for background mode (effects preserved)")
     }
 
     func optimizeForForeground() {
-        // Restore normal buffer size
-        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.023)
-
-        // Restore effect states
-        if let eqNode = eqNode {
+        // Restore EQ zero-CPU state only; RoughRider3 and PeakLimiter were never
+        // force-bypassed in background, so avoid synchronous AUv3 XPC calls on unlock.
+        if eqNode != nil {
             checkEQZeroCPUBypass()
         }
-        // RoughRider3: restore previous bypass state (was never forced to bypass in background)
-        if let roughRider = roughRiderNode {
-            roughRider.auAudioUnit.shouldBypassEffect = isRoughRiderBypassed
-        }
-        // PeakLimiter: restore previous state - enabled when antiClipEnabled, disabled otherwise
-        peakLimiterNode?.auAudioUnit.shouldBypassEffect = !antiClipEnabled
-
         print("🔓 DSP Audio Engine restored for foreground mode")
     }
 }

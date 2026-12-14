@@ -167,16 +167,9 @@ struct Cosmos_Music_PlayerApp: App {
     }
     
     private func handleWillEnterForeground() {
-        // Restart timers when foregrounding
+        // Restart UI timers only (no manualSync() on unlock to prevent UI stalls).
         Task { @MainActor in
-            // Restore all UI timers. Do not change the preferred I/O buffer on
-            // a live session merely because the screen locked or unlocked:
-            // that forces a route reconfiguration and can interrupt SFB audio.
             PlayerEngine.shared.resumeUITimersForForeground()
-
-            // Always sync the local Documents folder on return so folders copied
-            // manually via Files (On My iPhone -> CosmosDSP) appear immediately.
-            await AppCoordinator.shared.manualSync()
         }
     }
 
