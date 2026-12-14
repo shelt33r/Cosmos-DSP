@@ -238,6 +238,13 @@ struct PlayerView: View {
         .onReceive(NotificationCenter.default.publisher(for: .cosmosSettingsDidChange)) { _ in
             settings = DeleteSettings.load()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("LyricsUpdated"))) { notification in
+            if let updatedId = notification.object as? String,
+               updatedId != playerEngine.currentTrack?.stableId {
+                return
+            }
+            loadLyrics(forceRefresh: true)
+        }
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("CosmosDebugPlayerPanel"))) { notification in
             let panel: PlayerPanel = (notification.object as? String) == "queue" ? .queue : .lyrics
@@ -1707,14 +1714,11 @@ private struct LiveLyricsPanel: View {
             isLoading: isLoading,
             trackTitle: trackTitle,
             trackArtist: trackArtist,
+            track: track,
             onSeek: { time in
                 Task { await PlayerEngine.shared.seek(to: time) }
             },
             onRetry: onRetry,
-            loadAlternatives: track.map { track in
-                { await LyricsManager.shared.alternatives(for: track) }
-            },
-            onSelectAlternative: onSelectAlternative,
             isEmbedded: true
         )
     }

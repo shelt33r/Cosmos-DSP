@@ -424,6 +424,7 @@ struct LyricsView: View {
     let isLoading: Bool
     var trackTitle: String? = nil
     var trackArtist: String? = nil
+    var track: Track? = nil
     /// Seek handler for tap-to-jump. Without one the lines stay read-only.
     var onSeek: ((TimeInterval) -> Void)? = nil
     /// Re-runs the lookup, ignoring any remembered miss.
@@ -439,6 +440,7 @@ struct LyricsView: View {
 
     @State private var settings = DeleteSettings.load()
     @State private var showVersionPicker = false
+    @State private var showLyricsEditor = false
     /// This song's timing correction; see `Lyrics.userOffset`. Read from the
     /// lyrics manager rather than from `lyrics`, because the player keeps its
     /// own copy of the lyrics and that copy never sees later adjustments.
@@ -465,7 +467,7 @@ struct LyricsView: View {
                 content
                     .environment(\.lyricsFadeToTransparent, true)
                     .overlay(alignment: .topTrailing) {
-                        if copyableText != nil || loadAlternatives != nil {
+                        if copyableText != nil || track != nil {
                             actionsMenu
                                 .padding(.top, Design.Spacing.s)
                         }
@@ -500,6 +502,12 @@ struct LyricsView: View {
                         onSelectAlternative?(id)
                     }
                 )
+            }
+        }
+        .sheet(isPresented: $showLyricsEditor) {
+            if let track {
+                LyricsEditorView(track: track)
+                    .presentationBackground(Color(.systemGroupedBackground))
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("BackgroundColorChanged"))) { _ in
@@ -669,7 +677,7 @@ struct LyricsView: View {
 
             Spacer(minLength: 8)
 
-            if copyableText != nil || loadAlternatives != nil {
+            if copyableText != nil || track != nil {
                 actionsMenu
             }
 
@@ -719,11 +727,11 @@ struct LyricsView: View {
                 }
             }
 
-            if loadAlternatives != nil {
+            if track != nil {
                 Button {
-                    showVersionPicker = true
+                    showLyricsEditor = true
                 } label: {
-                    Label(Localized.lyricsChooseVersion, systemImage: "text.line.first.and.arrowtriangle.forward")
+                    Label("Изменить текст (.lrc)", systemImage: "square.and.pencil")
                 }
             }
 
@@ -836,8 +844,8 @@ struct LyricsView: View {
             title: Localized.lyricsUnavailable,
             message: Localized.lyricsUnavailableMessage,
             accent: accent,
-            actionTitle: onRetry == nil ? nil : Localized.lyricsSearchAgain,
-            action: onRetry
+            actionTitle: track != nil ? "Добавить текст (.lrc)" : (onRetry == nil ? nil : Localized.lyricsSearchAgain),
+            action: track != nil ? { showLyricsEditor = true } : onRetry
         )
     }
 

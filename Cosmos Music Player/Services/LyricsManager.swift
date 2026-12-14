@@ -79,55 +79,39 @@ actor LyricsManager {
     func getLyrics(for track: Track) async -> Lyrics? {
         let signpost = Perf.begin("Lyrics load")
         defer { Perf.end("Lyrics load", signpost) }
-        if let cached = cache[track.stableId], !isCachedDescription(cached) {
-            print("📝 Using cached lyrics for: \(track.title)")
+        if let cached = cache[track.stableId],
+           cached.source != .lrclib,
+           !isCachedDescription(cached) {
+            print("📝 Using cached local lyrics for: \(track.title)")
             return await preferringNewerSidecar(over: cached, for: track)
         }
 
-        if let diskCached = await loadLyricsFromDisk(trackId: track.stableId), !isCachedDescription(diskCached) {
-            print("📝 Loaded lyrics from disk for: \(track.title)")
+        if let diskCached = await loadLyricsFromDisk(trackId: track.stableId),
+           diskCached.source != .lrclib,
+           !isCachedDescription(diskCached) {
+            print("📝 Loaded local lyrics from disk for: \(track.title)")
             cache[track.stableId] = diskCached
             return await preferringNewerSidecar(over: diskCached, for: track)
         }
 
-        // Lyrics on the device need no network and are the user's own copy, so
-        // they outrank anything lrclib could answer.
+        // Offline-only mode: read only local sidecar .lrc or embedded tags.
         if let local = await getLocalLyrics(for: track) {
             print("📝 Found local (\(local.source.rawValue)) lyrics for: \(track.title)")
             await store(local, for: track.stableId)
             return local
         }
 
-        if isMissRemembered(for: track.stableId) {
-            print("📝 Skipping lrclib - no match remembered for: \(track.title)")
-            return nil
-        }
-
-        switch await fetchFromLRCLib(for: track) {
-        case .found(let lyrics):
-            print("📝 Fetched lyrics from lrclib.net for: \(track.title)")
-            await store(lyrics, for: track.stableId)
-            return lyrics
-
-        case .noMatch:
-            print("⚠️ No lyrics found for: \(track.title)")
-            await rememberMiss(for: track.stableId)
-            return nil
-
-        case .unreachable:
-            // Offline, or lrclib is down. That is not evidence the song has no
-            // lyrics, so nothing is remembered and the next attempt tries again.
-            print("📴 Could not reach lrclib for: \(track.title)")
-            return nil
-        }
+        return nil
     }
 
-    /// Forces a fresh lookup, ignoring any remembered miss, and keeps whatever
-    /// it finds for offline use. Backs the retry the lyrics screen offers when
-    /// a track came back empty.
+    /// Forces a fresh local lookup (sidecar .lrc or embedded tags), clearing
+    /// any stale cached copy first. Online fetching is disabled.
     @discardableResult
     func refreshLyrics(for track: Track) async -> Lyrics? {
         cache.removeValue(forKey: track.stableId)
+        if let fileURL = getLyricsFileURL(trackId: track.stableId) {
+            try? fileManager.removeItem(at: fileURL)
+        }
         forgetMiss(for: track.stableId)
 
         if let local = await getLocalLyrics(for: track) {
@@ -135,12 +119,19 @@ actor LyricsManager {
             return local
         }
 
-        guard case .found(let lyrics) = await fetchFromLRCLib(for: track) else {
-            return nil
-        }
+        return nil
+    }
 
-        await store(lyrics, for: track.stableId)
-        return lyrics
+    /// Returns editable text from the track's embedded tags (formatted as LRC if synced).
+    func loadEmbeddedLyricsText(for track: Track) async -> String? {
+        guard let embedded = await getEmbeddedLyrics(for: track) else { return nil }
+        if !embedded.syncedLyrics.isEmpty {
+            return embedded.syncedLyrics
+                .map { "\(LyricsFileManager.formatTimestamp($0.timestamp))\($0.text)" }
+                .joined(separator: "\n")
+        }
+        let plain = embedded.plainLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
+        return plain.isEmpty ? nil : embedded.plainLyrics
     }
 
     /// Whether this track's lyrics are already on disk and will open offline.
@@ -899,6 +890,7 @@ actor LyricsManager {
     }
 
     private func fetchFromLRCLib(for track: Track) async -> LookupOutcome {
+        return .noMatch
         // Album and duration are both optional. I checked /api/get against the
         // live service rather than assuming: it answers 200 with neither
         // parameter, and supplying an album only changes *which* record wins
@@ -1031,6 +1023,7 @@ actor LyricsManager {
     /// was nothing the user could do about it. The search results were already
     /// being fetched and thrown away; this hands them over instead.
     func alternatives(for track: Track) async -> [LyricsCandidate] {
+        return []
         guard let artistName = try? getArtistName(for: track), !artistName.isEmpty else {
             return []
         }
@@ -1101,6 +1094,7 @@ actor LyricsManager {
     /// notion of a "user override" to keep in sync.
     @discardableResult
     func useAlternative(_ id: Int, for track: Track) async -> Lyrics? {
+        return nil
         let components = URLComponents(string: "\(baseURL)/get/\(id)")
 
         guard case .found(let response) = await perform(components, decoding: LRCLibResponse.self) else {
