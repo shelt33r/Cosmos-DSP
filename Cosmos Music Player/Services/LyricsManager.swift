@@ -127,7 +127,13 @@ actor LyricsManager {
         guard let embedded = await getEmbeddedLyrics(for: track) else { return nil }
         if !embedded.syncedLyrics.isEmpty {
             return embedded.syncedLyrics
-                .map { "\(LyricsFileManager.formatTimestamp($0.timestamp))\($0.text)" }
+                .map { line in
+                    if let ts = line.timestamp {
+                        return "\(LyricsFileManager.formatTimestamp(ts))\(line.text)"
+                    } else {
+                        return line.text
+                    }
+                }
                 .joined(separator: "\n")
         }
         let plain = embedded.plainLyrics.trimmingCharacters(in: .whitespacesAndNewlines)

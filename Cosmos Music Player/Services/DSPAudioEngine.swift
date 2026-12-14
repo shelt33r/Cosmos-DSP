@@ -115,6 +115,9 @@ final class DSPAudioEngineManager: ObservableObject {
 
     // DSP Settings
     private let dspSettings = DSPSettings()
+    private let roughRiderFullStateKey = "RoughRider3_FullState_v1"
+    private var roughRiderStateSaveGeneration: UInt64 = 0
+    private nonisolated(unsafe) var lifecycleObservers: [NSObjectProtocol] = []
 
     // Equalizer (native AVAudioUnitEQ)
     private var eqNode: AVAudioUnitEQ?
@@ -125,6 +128,34 @@ final class DSPAudioEngineManager: ObservableObject {
         isRoughRiderBypassed = dspSettings.roughRiderBypass
         antiClipEnabled = dspSettings.antiClipEnabled
         outputLevelDB = dspSettings.roughRiderOutputLevel
+        setupLifecycleObservers()
+    }
+
+    deinit {
+        for observer in lifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    private func setupLifecycleObservers() {
+        let notifications: [Notification.Name] = [
+            UIApplication.willResignActiveNotification,
+            UIApplication.didEnterBackgroundNotification,
+            UIApplication.willTerminateNotification
+        ]
+        for name in notifications {
+            let token = NotificationCenter.default.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.saveRoughRiderState()
+                    self?.saveSettings()
+                }
+            }
+            lifecycleObservers.append(token)
+        }
     }
 
     // MARK: - Setup Audio Engine
@@ -231,6 +262,7 @@ final class DSPAudioEngineManager: ObservableObject {
         // If RoughRider3 was previously attached to a different engine, drop it
         // so `loadRoughRiderIfNeeded(for:)` re-instantiates it for the new engine.
         if let existingRR = roughRiderNode, existingRR.engine !== engine {
+            saveRoughRiderState()
             roughRiderNode = nil
             isRoughRiderAvailable = false
         }
@@ -263,6 +295,7 @@ final class DSPAudioEngineManager: ObservableObject {
         roughRiderNode = unit
         isRoughRiderAvailable = true
         engine.attach(unit)
+        restoreRoughRiderState(to: unit)
         applyAllSettings()
         print("✅ RoughRider3 AUv3 attached to external AVAudioEngine")
         return true
@@ -275,15 +308,79 @@ final class DSPAudioEngineManager: ObservableObject {
         dspSettings.saveAll()
     }
 
+    func saveRoughRiderState() {
+        guard let auAudioUnit = roughRiderNode?.auAudioUnit,
+              let state = auAudioUnit.fullState else {
+            return
+        }
+        guard PropertyListSerialization.propertyList(state, isValidFor: .binary) else {
+            print("⚠️ RoughRider3 fullState is not a valid binary property list")
+            return
+        }
+        do {
+            let data = try PropertyListSerialization.data(
+                fromPropertyList: state,
+                format: .binary,
+                options: 0
+            )
+            roughRiderStateSaveGeneration &+= 1
+            UserDefaults.standard.set(data, forKey: roughRiderFullStateKey)
+            print("💾 Saved RoughRider3 fullState (\(data.count) bytes)")
+        } catch {
+            print("⚠️ Failed to serialize RoughRider3 fullState: \(error.localizedDescription)")
+        }
+    }
+
+    private func loadSavedRoughRiderFullState() -> [String: Any]? {
+        guard let data = UserDefaults.standard.data(forKey: roughRiderFullStateKey) else {
+            return nil
+        }
+        do {
+            let plist = try PropertyListSerialization.propertyList(
+                from: data,
+                options: [],
+                format: nil
+            )
+            return plist as? [String: Any]
+        } catch {
+            print("⚠️ Failed to deserialize RoughRider3 fullState: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    private func restoreRoughRiderState(to unit: AVAudioUnit) {
+        guard let dict = loadSavedRoughRiderFullState() else { return }
+        unit.auAudioUnit.fullState = dict
+        unit.auAudioUnit.shouldBypassEffect = dspSettings.roughRiderBypass
+        let expectedGeneration = roughRiderStateSaveGeneration
+        print("🔄 Restored RoughRider3 fullState immediately")
+
+        // Some RoughRider3 versions reset knobs to defaults right after AUv3
+        // initialization, so re-apply after 0.25s unless a newer state was saved.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak unit] in
+            MainActor.assumeIsolated {
+                guard let self, let unit,
+                      self.roughRiderNode === unit,
+                      self.roughRiderStateSaveGeneration == expectedGeneration,
+                      let latestDict = self.loadSavedRoughRiderFullState() else {
+                    return
+                }
+                unit.auAudioUnit.fullState = latestDict
+                unit.auAudioUnit.shouldBypassEffect = self.dspSettings.roughRiderBypass
+                print("🔄 Re-applied RoughRider3 fullState after 0.25s delay")
+            }
+        }
+    }
+
     /// Applies all saved settings (`playbackRate`, `roughRiderBypass`,
     /// `roughRiderOutputLevel`, `antiClipEnabled`) to the currently active nodes.
     func applyAllSettings() {
         setPlaybackRate(dspSettings.playbackRate, persist: false)
         currentRate = dspSettings.playbackRate
-        setRoughRiderBypass(dspSettings.roughRiderBypass)
+        setRoughRiderBypass(dspSettings.roughRiderBypass, persist: false)
         setRoughRiderOutputLevel(dspSettings.roughRiderOutputLevel, persist: false)
         outputLevelDB = dspSettings.roughRiderOutputLevel
-        setAntiClipEnabled(dspSettings.antiClipEnabled)
+        setAntiClipEnabled(dspSettings.antiClipEnabled, persist: false)
         updateZeroCPUBypass()
     }
 
@@ -384,9 +481,10 @@ final class DSPAudioEngineManager: ObservableObject {
         roughRiderNode = unit
         isRoughRiderAvailable = true
         audioEngine.attach(unit)
+        restoreRoughRiderState(to: unit)
 
         // Configure RoughRider parameters
-        setRoughRiderBypass(dspSettings.roughRiderBypass)
+        setRoughRiderBypass(dspSettings.roughRiderBypass, persist: false)
         setRoughRiderOutputLevel(dspSettings.roughRiderOutputLevel, persist: false)
         outputLevelDB = dspSettings.roughRiderOutputLevel
 
@@ -394,13 +492,16 @@ final class DSPAudioEngineManager: ObservableObject {
     }
 
     // Set RoughRider bypass state
-    func setRoughRiderBypass(_ bypass: Bool) {
+    func setRoughRiderBypass(_ bypass: Bool, persist: Bool = true) {
         isRoughRiderBypassed = bypass
         dspSettings.roughRiderBypass = bypass
-        dspSettings.scheduleSave()
         if let roughRider = roughRiderNode {
             // RoughRider uses shouldBypassEffect on the underlying AUAudioUnit
             roughRider.auAudioUnit.shouldBypassEffect = bypass
+        }
+        if persist {
+            dspSettings.scheduleSave()
+            saveRoughRiderState()
         }
     }
 
@@ -420,6 +521,7 @@ final class DSPAudioEngineManager: ObservableObject {
         if persist {
             outputLevelDB = clampedLevel
             dspSettings.scheduleSave()
+            saveRoughRiderState()
         }
     }
 
@@ -453,10 +555,12 @@ final class DSPAudioEngineManager: ObservableObject {
     }
 
     // Set Anti-Clip limiter enabled/disabled
-    func setAntiClipEnabled(_ enabled: Bool) {
+    func setAntiClipEnabled(_ enabled: Bool, persist: Bool = true) {
         antiClipEnabled = enabled
         dspSettings.antiClipEnabled = enabled
-        dspSettings.scheduleSave()
+        if persist {
+            dspSettings.scheduleSave()
+        }
 
         if let limiter = peakLimiterNode {
             limiter.auAudioUnit.shouldBypassEffect = !enabled

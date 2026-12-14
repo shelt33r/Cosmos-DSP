@@ -242,8 +242,7 @@ struct HomeView: View {
     private var startShelfWidth: CGFloat { shelfWidth - pageMargin * 2 }
 
     private var startItems: [StartItem] {
-        let capacity = startColumns * 3 * startPages
-        return Array(startTracks.prefix(capacity)).map(StartItem.song)
+        Array(startTracks.prefix(Self.startPageSize)).map(StartItem.song)
     }
 
     struct ShelfArtist: Identifiable {
@@ -354,6 +353,7 @@ struct HomeView: View {
                 if let onManualSync {
                     Button {
                         guard !isSyncing else { return }
+                        randomizeStartTracks()
                         isSyncing = true
                         Task {
                             _ = await onManualSync()
@@ -384,6 +384,7 @@ struct HomeView: View {
             .cosmosPlainBackground()
         }
         .refreshable {
+            randomizeStartTracks()
             if let onManualSync {
                 _ = await onManualSync()
             }
@@ -447,8 +448,20 @@ struct HomeView: View {
     /// shows two or three columns side by side.
     private var startListening: some View {
         VStack(alignment: .leading, spacing: Design.Spacing.m) {
-            SectionTitle(Localized.startListening)
-                .pagePadding()
+            SectionTitle(title: Localized.startListening) {
+                Button {
+                    randomizeStartTracks()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.primary.opacity(0.7))
+                        .frame(minWidth: Design.Size.minTouch, minHeight: Design.Size.minTouch, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Localized.syncLibrary)
+            }
+            .pagePadding()
 
             // Pages of three rows of square tiles, titles on the cover as on
             // the mixes. The tiles in a page meet edge to edge, each keeping
@@ -659,7 +672,6 @@ struct HomeView: View {
         let fetched = (try? DatabaseManager.shared.read { db in try Album.fetchAll(db, keys: shown) }) ?? []
         let albumsById = Dictionary(fetched.compactMap { album in album.id.map { ($0, album) } }, uniquingKeysWith: { first, _ in first })
         recentlyPlayed = shown.compactMap { id in albumsById[id].map { ShelfAlbum(album: $0, artworkTrack: artworkTrack[id]) } }
-        loadStartTracks(recentTracks: recentTracks)
     }
 
     private func reload() {
@@ -743,7 +755,7 @@ struct HomeView: View {
             names[entry.key].map { ShelfArtist(artist: Artist(id: entry.key, name: $0), artworkTrack: artistArtwork[entry.key]) }
         }
 
-        loadStartTracks(recentTracks: recentTracks, newestFirst: newestFirst)
+        ensureStartTracksPopulated()
     }
 
     /// The library newest first (track ids grow with every insert).
@@ -758,28 +770,31 @@ struct HomeView: View {
         return ordered ? tracks : tracks.sorted { ($0.id ?? 0) > ($1.id ?? 0) }
     }
 
-    private func loadStartTracks(recentTracks: [Track], newestFirst: [Track]? = nil) {
-        // Start Listening: the last songs played, else the newest additions.
-        // Up to twelve: what was played last, topped up with new additions.
-        // Enough for three full pages of nine, with the places in front.
-        let wanted = Self.startPageSize * Self.startPageCount
-        var start = Array(recentTracks.prefix(wanted))
-        if start.count < wanted {
-            // Stops at the first songs it needs instead of filtering the
-            // whole library.
-            var seen = Set(start.map(\.stableId))
-            for track in newestFirst ?? self.newestFirst where start.count < wanted {
-                if seen.insert(track.stableId).inserted { start.append(track) }
-            }
+    private func ensureStartTracksPopulated() {
+        let byId = Dictionary(tracks.map { ($0.stableId, $0) }, uniquingKeysWith: { first, _ in first })
+        let surviving = startTracks.compactMap { byId[$0.stableId] }
+        let targetCount = min(Self.startPageSize, tracks.count)
+        if surviving.count == targetCount && targetCount > 0 {
+            startTracks = surviving
+            refreshStartArtistNames()
+        } else {
+            randomizeStartTracks()
         }
-        startTracks = start
+        loadStartSources()
+    }
+
+    private func randomizeStartTracks() {
+        startTracks = Array(tracks.shuffled().prefix(Self.startPageSize))
+        refreshStartArtistNames()
+    }
+
+    private func refreshStartArtistNames() {
         artistNames = (try? DatabaseManager.shared.getArtistDisplayNames(
-            forTrackStableIds: start.map(\.stableId),
-            fallbackArtistIdsByStableId: start.reduce(into: [:]) { result, track in
+            forTrackStableIds: startTracks.map(\.stableId),
+            fallbackArtistIdsByStableId: startTracks.reduce(into: [:]) { result, track in
                 if let artistId = track.artistId { result[track.stableId] = artistId }
             }
         )) ?? [:]
-        loadStartSources()
     }
 }
 

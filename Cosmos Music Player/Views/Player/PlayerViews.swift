@@ -118,7 +118,7 @@ struct PlayerView: View {
     @State private var isAnimating = false
     @State private var isFavorite = false
     @State private var showPlaylistDialog = false
-    @State private var showTagEditor = false
+    @State private var showDSPSheet = false
     @State private var currentLyrics: Lyrics? = nil
     @State private var isLoadingLyrics = false
     @State private var settings = DeleteSettings.load()

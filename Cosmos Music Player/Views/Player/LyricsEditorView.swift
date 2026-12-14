@@ -121,7 +121,7 @@ struct LyricsEditorView: View {
     }
 
     private func insertCurrentTimestamp() {
-        let stamp = LyricsFileManager.formatTimestamp(PlayerEngine.shared.currentTime)
+        let stamp = LyricsFileManager.formatTimestamp(PlayerEngine.shared.playbackTime)
         if text.isEmpty {
             text = "\(stamp) "
         } else if text.hasSuffix("\n") {

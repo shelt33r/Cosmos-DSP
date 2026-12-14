@@ -129,7 +129,7 @@ struct DSPControlView: View {
                         EmptyView()
                     } onEditingChanged: { editing in
                         if !editing {
-                            dsp.setRoughRiderOutputLevel(sliderOutputLevel, persist: false)
+                            dsp.setRoughRiderOutputLevel(sliderOutputLevel, persist: true)
                             dsp.saveSettings()
                         }
                     }
@@ -178,6 +178,10 @@ struct DSPControlView: View {
             sliderRate = dsp.currentRate
             sliderOutputLevel = dsp.outputLevelDB
         }
+        .onDisappear {
+            dsp.saveSettings()
+            dsp.saveRoughRiderState()
+        }
         .fullScreenCover(isPresented: $showPluginUI) {
             ZStack {
                 Color.black.ignoresSafeArea()
@@ -224,6 +228,7 @@ struct DSPControlView: View {
                 updateInterfaceOrientation(.allButUpsideDown)
             }
             .onDisappear {
+                dsp.saveRoughRiderState()
                 AppDelegate.allowLandscapeForPlugin = false
                 updateInterfaceOrientation(.portrait)
                 roughRiderVC = nil
