@@ -118,7 +118,7 @@ struct PlayerView: View {
     @State private var isAnimating = false
     @State private var isFavorite = false
     @State private var showPlaylistDialog = false
-    @State private var showDSPSheet = false
+    @State private var showTagEditor = false
     @State private var currentLyrics: Lyrics? = nil
     @State private var isLoadingLyrics = false
     @State private var settings = DeleteSettings.load()
@@ -2110,7 +2110,7 @@ struct TrackRowView: View, @MainActor Equatable {
     // Internal state only (does not trigger external redraws)
     @State private var isFavorite = false
     @State private var showPlaylistDialog = false
-    @State private var showDSPSheet = false
+    @State private var showTagEditor = false
     @State private var artworkImage: UIImage?
     @State private var showDeleteConfirmation = false
     // Observed rather than copied into @State: `.equatable()` keeps the parent
@@ -2131,6 +2131,9 @@ struct TrackRowView: View, @MainActor Equatable {
     static func == (lhs: TrackRowView, rhs: TrackRowView) -> Bool {
         return lhs.track.stableId == rhs.track.stableId &&
         lhs.track.title == rhs.track.title &&
+        lhs.track.trackNo == rhs.track.trackNo &&
+        lhs.track.albumId == rhs.track.albumId &&
+        lhs.track.artistId == rhs.track.artistId &&
         lhs.activeTrackId == rhs.activeTrackId &&
         lhs.isAudioPlaying == rhs.isAudioPlaying &&
         lhs.artistName == rhs.artistName &&
@@ -2167,6 +2170,10 @@ struct TrackRowView: View, @MainActor Equatable {
         .sheet(isPresented: $showPlaylistDialog) {
             PlaylistSelectionView(track: track)
                 .accentColor(accent)
+        }
+        .sheet(isPresented: $showTagEditor) {
+            TrackTagEditorView(track: track)
+                .presentationBackground(Color(.systemGroupedBackground))
         }
         .alert(Localized.deleteFile, isPresented: $showDeleteConfirmation) {
             Button(Localized.delete, role: .destructive) { deleteFile() }
@@ -2422,6 +2429,12 @@ struct TrackRowView: View, @MainActor Equatable {
         }
 
         Section {
+            Button {
+                showTagEditor = true
+            } label: {
+                Label("Изменить теги", systemImage: "tag")
+            }
+
             if let onEnterBulkMode = onEnterBulkMode {
                 Button(action: { onEnterBulkMode() }) {
                     Label(Localized.select, systemImage: "checkmark.circle")

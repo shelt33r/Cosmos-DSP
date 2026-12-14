@@ -6836,4 +6836,14 @@ extension PlayerEngine {
     func dspResumeForForeground() {
         dspAudioEngine.optimizeForForeground()
     }
+
+    func refreshCurrentTrackMetadata(_ updatedTrack: Track) {
+        for index in playbackQueue.indices where playbackQueue[index].stableId == updatedTrack.stableId {
+            playbackQueue[index] = updatedTrack
+        }
+        if currentTrack?.stableId == updatedTrack.stableId {
+            currentTrack = updatedTrack
+            updateNowPlayingInfoEnhanced()
+        }
+    }
 }
