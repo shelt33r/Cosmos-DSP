@@ -94,8 +94,10 @@ private struct PlaylistImportHost: ViewModifier {
                     .padding(.horizontal, Design.Spacing.l)
                     .padding(.vertical, Design.Spacing.s)
                     .background(.regularMaterial, in: Capsule())
-                    .padding(.top, Design.Spacing.s)
+                    .padding(.top, 8)
+                    .allowsHitTesting(false)
                     .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(999)
                 }
             }
             .animation(.snappy(duration: 0.25), value: center.isImporting)

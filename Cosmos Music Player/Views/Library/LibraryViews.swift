@@ -363,10 +363,11 @@ struct LibraryView: View {
                 showSyncFeedback(trackCountBefore: result.before, trackCountAfter: result.after)
             }
         }
-        .overlay(alignment: .bottom) {
+        .overlay(alignment: .top) {
             if showSyncToast {
                 syncToast
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(999)
             }
         }
         .animation(.easeInOut(duration: 0.3), value: showSyncToast)
@@ -779,7 +780,8 @@ struct LibraryView: View {
         .padding(.vertical, Design.Spacing.m)
         .background(.regularMaterial, in: Capsule())
         .shadow(color: .black.opacity(0.15), radius: 12, y: 6)
-        .padding(.bottom, Design.Spacing.xl)
+        .padding(.top, 8)
+        .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
     }
 
