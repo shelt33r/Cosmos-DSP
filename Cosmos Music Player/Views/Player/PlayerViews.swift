@@ -114,6 +114,7 @@ struct PlayerView: View {
     @State private var nextArtwork: UIImage?
     @State private var previousArtwork: UIImage?
     @State private var dragOffset: CGFloat = 0
+    @State private var dismissDragOffset: CGFloat = 0
     @State private var isAnimating = false
     @State private var isFavorite = false
     @State private var showPlaylistDialog = false
@@ -167,6 +168,7 @@ struct PlayerView: View {
                     emptyStateView
                 }
             }
+            .offset(y: dismissDragOffset)
             .onAppear { isWideLayout = wide }
             .onChange(of: wide) { _, newValue in
                 isWideLayout = newValue
@@ -190,6 +192,7 @@ struct PlayerView: View {
             .presentationBackground(Color(.systemGroupedBackground))
         }
         .onAppear {
+            dismissDragOffset = 0
             Task {
                 await loadAllArtworks()
                 checkFavoriteStatus()
@@ -275,10 +278,12 @@ struct PlayerView: View {
                 artworkSection(size: artworkSize)
                     .padding(.top, 28)
                     .transition(.opacity)
+                    .simultaneousGesture(dismissSwipeGesture)
                 Spacer(minLength: Design.Spacing.l)
                 titleRow(track: track)
                     .padding(.horizontal, Design.Spacing.xl)
                     .padding(.bottom, Design.Spacing.l)
+                    .simultaneousGesture(dismissSwipeGesture)
             }
 
             controls
@@ -303,6 +308,7 @@ struct PlayerView: View {
                 header
                 Spacer(minLength: Design.Spacing.s)
                 artworkSection(size: artworkSize)
+                    .simultaneousGesture(dismissSwipeGesture)
                 Spacer(minLength: Design.Spacing.l)
                 titleRow(track: track)
                     .padding(.bottom, Design.Spacing.l)
@@ -373,6 +379,32 @@ struct PlayerView: View {
         }
         .padding(.horizontal, isWideLayout ? 0 : Design.Spacing.l)
         .padding(.top, Design.Spacing.s)
+        .contentShape(Rectangle())
+        .simultaneousGesture(dismissSwipeGesture)
+    }
+
+    private var dismissSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 15, coordinateSpace: .global)
+            .onChanged { value in
+                guard value.translation.height > 0,
+                      abs(value.translation.height) > abs(value.translation.width) * 1.2 else {
+                    return
+                }
+                dismissDragOffset = value.translation.height
+            }
+            .onEnded { value in
+                let isDownward = value.translation.height > 0 &&
+                    abs(value.translation.height) > abs(value.translation.width) * 1.2
+                if isDownward && (value.translation.height > 110 || value.predictedEndTranslation.height > 260) {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                        dismiss()
+                    }
+                } else if dismissDragOffset != 0 {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        dismissDragOffset = 0
+                    }
+                }
+            }
     }
 
     // MARK: - Title row
@@ -814,7 +846,7 @@ struct PlayerView: View {
     private func artworkDragGesture(gestureWidth: CGFloat, pageDistance: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
-                guard !isAnimating else { return }
+                guard !isAnimating, dismissDragOffset == 0 else { return }
                 guard abs(value.translation.width) > abs(value.translation.height) else { return }
 
                 let canNavigate = playerEngine.playbackQueue.count > 1
@@ -829,7 +861,7 @@ struct PlayerView: View {
                 }
             }
             .onEnded { value in
-                guard !isAnimating else { return }
+                guard !isAnimating, dismissDragOffset == 0 else { return }
                 guard playerEngine.playbackQueue.count > 1 else {
                     resetArtworkDrag()
                     return
